@@ -14,7 +14,7 @@ static void note(const char *line) { puts(line); }
 static void hud(const char *line) { (void)line; }
 static U32 option(const wchar_t *key,U32 fallback) {
     if (*key=='P' || *key=='B' || *key=='D') return 1;
-    if (*key=='L' && key[1]=='o') return 12;
+
     return fallback;
 }
 static uint64_t clockMs;

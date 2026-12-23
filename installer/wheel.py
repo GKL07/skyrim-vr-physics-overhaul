@@ -1,4 +1,4 @@
-"""Create a direct-install MO2 archive for the Alpha 6 physical equip build."""
+"""Create a direct-install MO2 archive for the Alpha 7 physical equip build."""
 from configparser import ConfigParser
 from hashlib import sha256
 from pathlib import Path
@@ -10,22 +10,24 @@ data = dll.read_bytes()
 report = check_output(["objdump", "-p", dll], text=True)
 for marker in ("pei-x86-64", "SKSEPlugin_Query", "SKSEPlugin_Load", "GetAsyncKeyState"):
     assert marker in report, marker
-for key in (b"ForcePhysicsGrab", b"grabConstraintMaxForceToMassRatio", b"ThrowVelocityBoostFactor"):
+for key in (b"ForcePhysicsGrab", b"ThrowVelocityBoostFactor"):
     assert key not in data
-for marker in (b"PLANCK", b"DismemberingFramework", b"AttackStop", b"physical weapon in hand",
+for marker in (b"PLANCK", b"grabConstraintMaxForceToMassRatio", b"slowMovementMassProportion",
+               b"Thrust - blade tip contact", b"DismemberingFramework", b"AttackStop", b"physical weapon in hand",
                b"Enchanted weapon - kept equipped", b"Active infusion guard"):
     assert marker in data, marker
-assert "SVRPhysics-alpha6.log".encode("utf-16-le") in data
+assert "SVRPhysics-alpha7.log".encode("utf-16-le") in data
 ini = Path("installer/Wheel.ini").read_text().replace("\n","\r\n").encode()
 config = ConfigParser()
 config.read_string(ini.decode())
 for name, default in dict(PhysicalEquips=1, Penetration=1, Blocking=1, Dismemberment=1,
-                          ShowHUD=1, LodgeSeconds=12, LeftHandedMode=2,
+                          ShowHUD=1, LodgeSeconds=0, Lodging=1, TipCheck=1,
+                          LightGrip=1, Diagnostics=1, LeftHandedMode=2,
                           GuardSpellHand=1, GuardActiveEffects=1).items():
     assert config.getint("SVRPhysics", name) == default
     assert name.encode("utf-16-le") in data, name
 files = {"SKSE/Plugins/SVRPhysics.dll":data, "SKSE/Plugins/SVRPhysics.ini":ini}
-archive = Path("build/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.6.zip")
+archive = Path("build/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.7.zip")
 with ZipFile(archive, "w", compression=ZIP_DEFLATED) as z:
     for name, content in files.items():
         z.writestr(name, content)

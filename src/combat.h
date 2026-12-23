@@ -18,7 +18,26 @@ static bool guardSegment(Blade *b,Segment *out) {
     memcpy(&radius,(Byte*)b->node+0xf0,sizeof radius);
     Point axis=sub(center,pose.pos);
     float length=sqrtf(norm2(axis));
-    if (!(length>3 && length<limit && radius>3 && radius<limit*1.5f)) return false;
+    if (!(length>3 && length<limit && radius>3 && radius<limit*1.5f)) {
+        // Some models have an empty or hilt-centered scene bound. Use
+        // the longest signed extent of the base form's OBND if unambiguous.
+        int16_t bounds[6];
+        memcpy(bounds,(Byte*)ptr(b->ref,0x40)+0x20,sizeof bounds);
+        int k=0;
+        for (int i=1;i<3;i++)
+            if (bounds[i+3]-bounds[i]>bounds[k+3]-bounds[k]) k=i;
+        float extent=bounds[k+3]-bounds[k];
+        if (extent<10 || fabsf((float)(bounds[k+3]+bounds[k]))<extent*0.25f) return false;
+        for (int i=0;i<3;i++) if (i!=k && bounds[i+3]-bounds[i]>extent*0.6f) return false;
+        float sign=bounds[k+3]+bounds[k]>0 ? 1.f : -1.f;
+        Point direction={k==0 ? sign:0,k==1 ? sign:0,k==2 ? sign:0};
+        axis=rotate(pose.axes,direction);
+        float tip=(sign>0 ? bounds[k+3] : -bounds[k])*pose.scale;
+        if (!(tip>10 && tip<limit*1.5f)) return false;
+        out->base=add3(pose.pos,mul(axis,5));
+        out->tip=add3(pose.pos,mul(axis,fminf(limit,tip)));
+        return true;
+    }
     axis=mul(axis,1/length);
     out->base=add3(pose.pos,mul(axis,5));
     out->tip=add3(pose.pos,mul(axis,fminf(limit,length+radius)));
@@ -95,7 +114,9 @@ static bool parry(Byte *actor,void *p,Segment *guards,unsigned count) {
     }
     return false;
 }
-static void checkGuard(Task *t) {
+static U32 scanCursor;
+static uint64_t nextGuard;
+static void scanGuard(Task *t) {
     (void)t;
     void *p=player();
     if (!enabled || !playing || parryEpoch!=epoch || !p || !root(p) ||
@@ -110,21 +131,33 @@ static void checkGuard(Task *t) {
     if (!processes) return;
     U32 *data=ptr(processes,0x30),size=number(processes,0x40);
     if (!data || !size || size>number(processes,0x38) || size>512) return;
-    U32 handles[512];
-    memcpy(handles,data,sizeof(U32)*size);
-    for (unsigned i=0;i<size;i++) {
+    // Bounded round-robin instead of resolving all high actors every frame.
+    U32 handles[8],n=size<8 ? size : 8;
+    for (unsigned i=0;i<n;i++) handles[i]=data[(scanCursor+i)%size];
+    scanCursor=(scanCursor+n)%size;
+    for (unsigned i=0;i<n;i++) {
         if (!handles[i]) continue;
+        stats.actors++;
         void *actor=RESOLVE(handles[i]);
         bool hit=parry(actor,p,guards,count);
         release(actor);
         if (hit) break;
     }
 }
+static void checkGuard(Task *t) {
+    uint64_t start=telemetry ? microseconds() : 0;
+    scanGuard(t);
+    stats.guards++;
+    if (telemetry) measured(microseconds()-start,&stats.guard,&stats.maxGuard);
+}
 static void finishGuard(Task *t) { (void)t; parryQueued=false; }
 static const struct TaskMethods guardMethods={checkGuard,finishGuard};
 static Task guardTask={&guardMethods};
 static void scheduleGuard(void) {
     if (!blocking || parryQueued || (!hands[0].ref && !hands[1].ref)) return;
+    uint64_t now=millis();
+    if (now<nextGuard) return;
+    nextGuard=now+22;
     parryQueued=true;
     parryEpoch=epoch;
     tasks->add(&guardTask);

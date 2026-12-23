@@ -1,6 +1,20 @@
 # Skyrim VR Physics Overhaul
 
-## Alpha 6 · Enchantments and spell infusions
+## Alpha 7 · Blade contact, lighter grips and performance
+
+[Download the Alpha 7 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.7.zip?raw=true)
+· [Test and log checklist](ALPHA7.md) · [Developer notes](HANDOFF.md)
+
+**Experimental. Test on a disposable save and exit without saving.**
+Replace earlier SVRPhysics versions. A converted sword can now detect
+a thrust from its tip without a PLANCK hit event. Up to four released
+blades can stay lodged in the loaded cell without a countdown. F8
+frees them. This build also tunes grip response, budgets actor checks
+and records performance counters. In-game verification is pending.
+
+Build with `make wheel`. The following sections describe older builds.
+
+## Historical Alpha 6 · Enchantments and spell infusions
 
 [Download the Alpha 6 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.6.zip?raw=true)
 · [Install and test both effects](ENCHANTMENTS.md) · [Developer notes](HANDOFF.md)
@@ -10,9 +24,6 @@ Disable earlier versions. Enchanted weapons stay equipped for normal
 charge use and temporary spell effects. For Conduit on a plain weapon,
 ready the spell before equipping the sword. Only unprotected weapons get
 the physical HIGGS handoff. Headset behavior remains unverified.
-
-Build the current version with `make wheel`. The sections below describe
-earlier builds.
 
 ## Historical Alpha 5 · Physical melee test
 

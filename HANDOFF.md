@@ -1,8 +1,44 @@
 # Developer handoff
 
+## Alpha 7
+
+Use `make wheel` and [ALPHA7.md](ALPHA7.md). The Alpha 6 test log
+confirmed three right-hand physical grabs and contained no insertion
+or geometry rejection. It did not prove whether a PLANCK event arrived.
+
+- src/tip.h performs a short TES::Pick (VR Address Library ID 13221)
+  on forward motion relative to the player. The ray uses Havok scale,
+  the projectile filter and the first collidable. Accept only biped
+  layers, a same-cell actor, a node under its skeleton and a recognized,
+  unprotected part. A matching blocked PLANCK event can veto pending
+  contact. The probe never fabricates a hit or a DF event.
+- src/wheel.c advances the grip on the next update. Only the held
+  weapon's standard clutter or weapon layer can be temporarily muted.
+  Check actual penetration, hit damage and layer restoration in VR.
+  Lodging transfers retained references to one of four independent
+  slots and skips stationary pose writes. No timer runs by default.
+  F8, save, load, cell and bone invalidation release affected slots.
+- src/feedback.h applies temporary HIGGS 001 tuning between the paired
+  pre/post callbacks. It restores only settings still holding the applied
+  value. Settings are shared during that interval. Check motion 4
+  (keyframed) versus dynamic motion when evaluating grip feedback.
+- The Sample line reports per-update callback, guard task and HIGGS
+  interval timings in microseconds as average/peak. The HIGGS interval
+  includes any other callbacks in that interval. Gaps count updates
+  separated by over 25 ms. Compare held, idle and disabled samples.
+  Contacts counts all hit events while tracking, live PLANCK events,
+  matched hands, usable model segments, tip casts, hits, biped contacts,
+  armor or unknown part skips, insertion and lodging.
+- tests/wheel.c uses a mock collision query. It covers a thrust without
+  a hit event, lateral motion, obstruction, armor, an hour of simulated
+  time, overlapping lodges and release paths. A 100-handle list with
+  no parries at 14 ms per update produced 80 actor resolutions over
+  20 updates. VR call overhead, body geometry, animation latency and
+  actual frame rate need testing in the game.
+
 ## Alpha 6 · Enchantment protection
 
-Use `make wheel` for the current ZIP. See [ENCHANTMENTS.md](ENCHANTMENTS.md)
+See [ENCHANTMENTS.md](ENCHANTMENTS.md)
 for the in-game comparison. The earlier physical path is described below.
 
 - src/enchant.h checks the base TESEnchantableForm pointer at weapon

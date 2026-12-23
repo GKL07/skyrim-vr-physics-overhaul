@@ -37,7 +37,31 @@ static bool busy,miss;
 static void *heldRef[2];
 static Task *queue[8];
 static int queued;
-static Frame pre;
+static Frame pre,post;
+static double settings[]={0.675,0.03,0.03,500.,9000.,200.,360.};
+static bool readSetting(Higgs *x,const char *key,double *out) {
+    (void)x;
+    for (int i=0;i<7;i++) if (!strcmp(tuning[i].key,key)) { *out=settings[i];return true; }
+    return false;
+}
+static bool writeSetting(Higgs *x,const char *key,double value) {
+    (void)x;
+    for (int i=0;i<7;i++) if (!strcmp(tuning[i].key,key)) { settings[i]=value;return true; }
+    return false;
+}
+static void last(Higgs *x,Frame f) { (void)x;post=f; }
+static int casts;
+static void *picked;
+static void pickWorld(void *tes,Pick *pick) {
+    assert(tes==module && pick->filter==6 && pick->fraction==1.0f);
+    assert(pick->to[1]>pick->from[1] && pick->ray[1]>0);
+    casts++;
+    pick->collidable=picked;
+    if (picked) pick->fraction=0.85f;
+}
+static void *hitNode(void *col) { assert(col==bBody+0x20);return bone; }
+static void *hitRef(void *col) { assert(col==bBody+0x20);return enemy; }
+
 static void (*callback)(Message*);
 static void (*dropCb)(bool,void*);
 static Hit *event;
@@ -54,7 +78,7 @@ static void dropEvent(Higgs *x,void (*cb)(bool,void*)) { (void)x;dropCb=cb; }
 static Higgs *higgsApi(U32 rev) {
     static const struct HiggsMethods api={.build=build,.freeHand=available,.disabled=disabled,
         .canGrab=available,.twoHands=both,.held=held,.grab=grab,.before=first,
-        .onDrop=dropEvent,.getGrip=getGrip,.setGrip=setGrip};
+        .after=last,.read=readSetting,.write=writeSetting,.onDrop=dropEvent,.getGrip=getGrip,.setGrip=setGrip};
     static Higgs mock={&api};
     assert(rev==1);return &mock;
 }
@@ -101,7 +125,7 @@ static void *query(U32 n) {
 }
 static U32 handle(void) { return 77; }
 static void send(U32 type) { Message m={"SKSE",type,0,(void*)1};callback(&m); }
-static void frames(int n) { while(n--) {clockMs+=14;pre();flush();} }
+static void frames(int n) { while(n--) {clockMs+=14;pre();post();flush();} }
 static void equip(void *f,int n) { put(process,0xf8,f);frames(n); }
 static void pose(Byte *obj,float y) {
     Pose p=identity;p.pos.y=y;memcpy(obj+0x7c,&p,sizeof p);
@@ -134,6 +158,7 @@ static void setup(void) {
     put(armorEntry,0,armor);put(armorEntry,8,lists);armor[0x1a]=0x1a;num(armor,0x1b8,4);
 }
 static void verifyClean(void) {
+    for (int i=0;i<MAX_LODGED;i++) assert(lodged[i].phase==CLEAR);
     assert(wound.phase==CLEAR && number(bone,8)==1 && number(bladeNode,8)==1);
     assert(number(ref,0x28)==1 && number(enemy,0x28)==1);
     assert(rigid[0x160]==3 && number(rigid,0x4c)==5);
@@ -206,6 +231,89 @@ static void testMagic(void) {
     equip(NULL,1);assert(!drops && !grabs);
     puts("PASS: base, custom, charge, opposite spell, active Conduit, combined effects and queued changes");
 }
+static void tipStart(void) {
+    clockMs+=200;
+    pose(bladeNode,0);frames(3);pose(bladeNode,3);frames(1);
+}
+static void testTip(Hit *e) {
+    assert(holdMs==0 && tipCheck && lodging);
+    float radius=33;
+    num(bladeNode,0xf0,0);
+    int16_t model[6]={-3,-65,-4,3,7,4};
+    memcpy(sword+0x20,model,sizeof model);
+    Segment seg;
+    assert(guardSegment(&hands[0],&seg) && seg.tip.y<seg.base.y);
+    memcpy(bladeNode+0xf0,&radius,4);
+    put(module,0x2feb6f8,module);
+    float scale=1.f/70;memcpy(module+0x15b78f4,&scale,4);
+    pose(bladeNode,0);frames(3);pose(bladeNode,3);
+    float locomotion=3;
+    memcpy(actor+0x58,&locomotion,4);frames(1);
+    assert(!casts);num(actor,0x58,0);
+    picked=rigid+0x20;tipStart();assert(casts && wound.phase==CLEAR);
+    picked=bBody+0x20;
+    num(armor,0x1b8,4);num(armor,0x1bc,1);
+    tipStart();assert(wound.phase==CLEAR && stats.protected);
+    num(armor,0x1bc,0);
+    hands[0].nextProbe=0;hands[0].travel=(Point){4,0,0};
+    int prior=casts;checkTip(actor,false);assert(prior==casts && wound.phase==CLEAR);
+    tipStart();assert(wound.phase==CONTACT && wound.probe);
+    event=e;e->flags|=8;hit(e);frames(1);assert(wound.phase==CLEAR);e->flags&=~8;
+    tipStart();assert(wound.phase==CONTACT);frames(1);
+    assert(wound.phase==INSERTED && grip.pos.y>7 && number(rigid,0x4c)==15);
+    pose(bladeNode,3+grip.pos.y);frames(1);
+    clockMs+=15000;frames(1);assert(wound.phase==INSERTED);
+    pose(bladeNode,-5);frames(1);
+    assert(wound.phase==CLEAR && samePose(grip,identity) && number(rigid,0x4c)==5);
+    tipStart();frames(1);assert(wound.phase==INSERTED);
+    pose(bladeNode,3+grip.pos.y);frames(1);
+    picked=NULL;
+    puts("PASS: blade tip sweep without PLANCK, obstruction, armor, lateral motion, block and extraction");
+}
+// Exercise independent cleanup paths without repeating the whole equip flow.
+static void testCleanup(void) {
+    Byte second[256],secondLoaded[128],secondNode[256],secondCol[64],secondWrapper[32],secondBody[512];
+    memcpy(second,ref,sizeof second);memcpy(secondNode,bladeNode,sizeof secondNode);
+    memcpy(secondBody,rigid,sizeof secondBody);
+    put(second,0x68,secondLoaded);put(secondLoaded,0x68,secondNode);
+    put(secondNode,0x40,secondCol);put(secondCol,0x20,secondWrapper);put(secondWrapper,0x10,secondBody);
+    num(second,0x14,0xff001123);
+    for (int i=0;i<3;i++) {
+        keepRef(enemy);keepNode(bone);keepRef(ref);keepNode(bladeNode);
+        Wound temp={.phase=INSERTED,.target=enemy,.bone=bone,.ref=ref,.node=bladeNode,.cell=actor};
+        assert(lodge(&temp,world(bone),world(bladeNode)));
+        assert(lodged[0].phase==LODGED);
+        if (!i) {
+            keepRef(enemy);keepNode(bone);keepRef(second);keepNode(secondNode);
+            temp=(Wound){.phase=INSERTED,.target=enemy,.bone=bone,.ref=second,.node=secondNode,.cell=actor};
+            assert(lodge(&temp,world(bone),world(secondNode)) && lodged[1].phase==LODGED);
+            send(4);assert(secondBody[0x160]==3 && number(secondBody,0x4c)==5);
+            assert(number(second,0x28)==1 && number(secondNode,8)==1);
+        } else if (i==1) {
+            put(enemy,0x60,enemy);frames(1);put(enemy,0x60,actor);
+        } else {
+            put(bone,0x30,NULL);frames(1);put(bone,0x30,skeleton);
+        }
+        verifyClean();
+    }
+    puts("PASS: independent lodges, save, cell change, detached bone and physics restoration");
+}
+static void testTuning(void) {
+    assert(lightGrip && post);
+    pre();assert(tuned && settings[0]<0.1 && settings[1]>0.1 && settings[3]>1000);
+    post();flush();assert(!tuned && settings[0]==0.675 && settings[1]==0.03 && settings[3]==500);
+    heldRef[1]=enemy;pre();assert(!tuned);post();flush();heldRef[1]=NULL;
+    pre();settings[3]=1800;post();flush();assert(settings[3]==1800);settings[3]=500;
+    lightGrip=false;pre();assert(!tuned);post();flush();lightGrip=true;
+    U32 crowd[100];
+    for (int i=0;i<100;i++) crowd[i]=99;
+    put(processes,0x30,crowd);num(processes,0x38,100);num(processes,0x40,100);
+    U32 visits=stats.actors,runs=stats.guards;
+    frames(20);
+    assert(stats.guards-runs==10 && stats.actors-visits==80);
+    put(processes,0x30,handles);num(processes,0x38,1);num(processes,0x40,1);
+    puts("PASS: scoped light grip, mixed grips, rollback and bounded guard work in a crowd");
+}
 int main(void) {
     setup();
     Skse sk={.query=query,.handle=handle};Info info;
@@ -225,6 +333,7 @@ int main(void) {
     busy=true;equip(NULL,1);equip(sword,90);busy=false;frames(2);assert(!drops);
     equip(NULL,1);equip(sword,12);assert(grabs==1 && drops==1 && heldRef[0]==ref);
     assert(df==&mockDf && blocking);
+    testTuning();
     Pose incoming={.axes={.m={{0,1,0},{-1,0,0},{0,0,1}}},.pos={-30,32,10},.scale=1};
     memcpy(enemySword+0x7c,&incoming,sizeof incoming);
     num(enemy,0xc0,2u<<28);frames(1);assert(!signals);
@@ -249,20 +358,24 @@ int main(void) {
     hit(&e);flush();assert(wound.phase==CLEAR && cuts==2);
     hit(&e);send(4);flush();assert(cuts==2 && !cut.actor);
     e.velocity=(Point){0,160,0};e.data=NULL;killed=false;
-    stab(&e);dropCb(false,ref);heldRef[0]=NULL;frames(1);
-    assert(wound.phase==LODGED && rigid[0x160]==4 && number(rigid,0x4c)==15);
+    testTip(&e);dropCb(false,ref);heldRef[0]=NULL;frames(1);
+    assert(lodged[0].phase==LODGED && rigid[0x160]==4 && number(rigid,0x4c)==15);
     float beforeMove=world(bladeNode).pos.y;
     pose(bone,35);frames(1);assert(poses==1 && fabsf(world(bladeNode).pos.y-beforeMove-5)<0.001f);
-    clockMs+=13000;frames(1);verifyClean();
+    clockMs+=3600000;frames(2);assert(lodged[0].phase==LODGED && poses==1);
+    pressed=true;frames(1);pressed=false;frames(1);verifyClean();
+    assert(enabled);
+    testCleanup();
+    grip=identity;holdMs=12000;
     miss=true;equip(sword,180);assert(drops==2 && grabs==2 && !transfer.handle);verifyClean();
     miss=false;bits[2]=0x80;put(process,0xf0,sword);frames(15);
     assert(heldRef[1]==ref && drops==3 && grabs==3);
     e.left=true;stab(&e);dropCb(true,ref);heldRef[1]=NULL;frames(1);
-    assert(wound.phase==LODGED);pressed=true;frames(1);pressed=false;frames(1);
+    assert(lodged[0].phase==LODGED);clockMs+=13000;frames(1);
     assert(enabled);verifyClean();
     send(2);verifyClean();heldRef[1]=NULL;
     send(3);frames(160);pressed=true;frames(1);pressed=false;frames(10);
     equip(sword,10);assert(!enabled && drops==3);
     assert(fabsf(angles(identity.axes).x)<0.001);
-    puts("PASS: physical equips, both hands, revalidation, PLANCK thrust, armor, extraction, lodging, timed release, F8, swing interruption and DF gating");
+    puts("PASS: physical equips, both hands, revalidation, PLANCK thrust, armor, extraction, indefinite lodging, timed release, F8, swing interruption and DF gating");
 }
