@@ -32,7 +32,7 @@ grip: test build/grip/SVRPhysics.dll
 	python3 installer/grip.py
 
 .PHONY: wheel
-build/wheel/SVRPhysics.dll: src/wheel.c src/strike.h src/combat.h src/vr.h src/higgs.h src/skse.h src/platform.h
+build/wheel/SVRPhysics.dll: src/wheel.c src/enchant.h src/strike.h src/combat.h src/vr.h src/higgs.h src/skse.h src/platform.h
 	mkdir -p build/wheel
 	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -luser32 -o $@
 wheel: test build/wheel/SVRPhysics.dll

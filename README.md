@@ -1,6 +1,20 @@
 # Skyrim VR Physics Overhaul
 
-## Alpha 5 · Physical melee test
+## Alpha 6 · Enchantments and spell infusions
+
+[Download the Alpha 6 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.6.zip?raw=true)
+· [Install and test both effects](ENCHANTMENTS.md) · [Developer notes](HANDOFF.md)
+
+**Experimental. Use a disposable save and exit without saving.**
+Disable earlier versions. Enchanted weapons stay equipped for normal
+charge use and temporary spell effects. For Conduit on a plain weapon,
+ready the spell before equipping the sword. Only unprotected weapons get
+the physical HIGGS handoff. Headset behavior remains unverified.
+
+Build the current version with `make wheel`. The sections below describe
+earlier builds.
+
+## Historical Alpha 5 · Physical melee test
 
 [Download the Alpha 5 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.5.zip?raw=true)
 · [Install and test](WHEEL.md) · [Developer handoff](HANDOFF.md)
@@ -12,9 +26,6 @@ item and the normal HIGGS grip. It tests thrusts, temporary lodging,
 weapon contact and recoil, and Dismembering Framework requests.
 It also sees qualifying equips outside Spell Wheel. A missed grab can
 leave the item on the floor. No headset test has been performed here.
-
-Build the current version with `make wheel`. Older targets and their
-instructions below describe historical experiments only.
 
 ## Historical Alpha 4 · Loose weapon grip test
 

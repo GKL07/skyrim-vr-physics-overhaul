@@ -10,6 +10,13 @@ static int count=1,drops,grabs,cuts,signals;
 static Byte processes[96],otherProcess[256],enemySword[256],damage[144];
 static U32 handles[]={99};
 static bool removed;
+static Byte magic[160],spell[40],otherSpell[40],baseEffect[40],effectInfo[40],
+    mod[400],patch[400],files[16],owners[16];
+static bool hasEffect;
+static void visitMagic(void *target,EffectVisitor *visitor) {
+    assert(target==actor+0x98);
+    if (hasEffect) visitor->methods->visit(visitor,magic);
+}
 static void *enemyWeapon(void *a) { assert(a==enemy);return enemySword; }
 static bool signalGraph(void *a,const char **name) {
     assert(a==enemy && !strcmp(*name,signals%2 ? "recoilStart" : "AttackStop"));
@@ -138,6 +145,67 @@ static void stab(Hit *e) {
     frames(1);assert(wound.phase==INSERTED && grip.pos.y>3);
     pose(bladeNode,3+grip.pos.y);frames(1);
 }
+static void testMagic(void) {
+    // A fully charged base enchantment can have an otherwise plain list.
+    // Also exercise a transient pointer during the initial debounce.
+    equip(NULL,1);put(sword,0x90,baseEffect);equip(sword,1);
+    put(sword,0x90,NULL);frames(14);
+    assert(!drops && equipped(actor,false)==sword);
+    equip(NULL,1);equip(sword,4);pre();assert(request.queued);
+    put(sword,0x90,baseEffect);flush();assert(!drops && !request.queued);
+    put(sword,0x90,NULL);
+    // ExtraEnchantment and ExtraCharge are protected independently.
+    bits[19]=8;assert(enchantedInstance(bits));equip(NULL,1);equip(sword,14);
+    assert(!drops && bits[19]==8 && equipped(actor,false)==sword);
+    bits[19]=0;bits[5]=1;assert(enchantedInstance(bits));
+    equip(NULL,1);equip(sword,14);assert(!drops && bits[5]==1);
+    bits[5]=0;assert(!enchantedInstance(bits));
+    equip(NULL,1);equip(sword,4);pre();bits[19]=8;flush();
+    assert(!drops && equipped(actor,false)==sword);bits[19]=0;
+
+    spell[0x1a]=0x16;num(spell,0x14,0x27000123);
+    equip(NULL,1);equip(sword,4);pre();assert(request.queued);
+    put(process,0xf0,spell);flush();assert(!drops);
+    put(process,0xf0,NULL);frames(10);assert(!drops);
+    // Left-handed blade paired with a right-hand spell.
+    bits[2]=0x80;equip(spell,1);put(process,0xf0,sword);frames(2);
+    equip(NULL,15);assert(equipped(actor,true)==sword && !drops);
+    put(process,0xf0,NULL);bits[2]=0x40;frames(1);
+
+    // Simulate a mod effect with a load-order override and mixed case.
+    memcpy(mod+0x58,"CoNdUiT.EsP",12);
+    memcpy(patch+0x58,"conduit.esp.bak",16);
+    put(files,0,owners);num(files,8,2);put(owners,0,patch);put(owners,8,mod);
+    put(spell,8,files);put(magic,0x40,spell);
+    assert(fromConduit(spell));num(files,8,1);assert(!fromConduit(spell));num(files,8,2);
+    hasEffect=true;
+    assert(!infused(actor,sword)); // permanent helper
+    float duration=20;memcpy(magic+0x74,&duration,4);
+    assert(infused(actor,sword));num(magic,0x7c,0x8000);assert(!infused(actor,sword));
+    num(magic,0x7c,0x40000);assert(!infused(actor,sword));num(magic,0x7c,0);
+    memcpy(magic+0x70,&duration,4);assert(!infused(actor,sword));num(magic,0x70,0);
+    equip(sword,14);assert(!drops && equipped(actor,false)==sword);
+    put(magic,0x40,otherSpell);assert(!infused(actor,sword));
+    put(magic,0x48,effectInfo);put(effectInfo,0x10,baseEffect);
+    put(baseEffect,8,files);assert(infused(actor,sword));
+    // Both kinds at once. Unequipping the spell / expiring the infusion
+    // must not enqueue a deferred handoff of the same weapon.
+    bits[19]=8;bits[5]=1;equip(NULL,1);equip(sword,14);
+    assert(!drops && !grabs && bits[19]==8 && bits[5]==1);
+    hasEffect=false;frames(95);assert(equipped(actor,false)==sword && !drops);
+    bits[5]=bits[19]=0;
+    equip(NULL,1);equip(sword,4);pre();hasEffect=true;flush();assert(!drops);
+    put(effectInfo,0x10,NULL);put(magic,0x58,sword);num(magic,0x74,0);
+    assert(infused(actor,sword));guardEffects=false;assert(!infused(actor,sword));
+    guardEffects=true;hasEffect=false;
+    put(process,0xf0,spell);
+    assert(magicEquip(actor,sword,false)==spellNotice);
+    guardSpellHand=false;assert(!magicEquip(actor,sword,false));
+    put(sword,0x90,baseEffect);assert(magicEquip(actor,sword,false)==enchantedNotice);
+    put(sword,0x90,NULL);put(process,0xf0,NULL);guardSpellHand=true;
+    equip(NULL,1);assert(!drops && !grabs);
+    puts("PASS: base, custom, charge, opposite spell, active Conduit, combined effects and queued changes");
+}
 int main(void) {
     setup();
     Skse sk={.query=query,.handle=handle};Info info;
@@ -145,6 +213,7 @@ int main(void) {
     assert(SKSEPlugin_Query(&sk,&info) && SKSEPlugin_Load(&sk));
     send(1);send(8);send(3);assert(listener==&sink && pre && dropCb && enabled);
     equip(sword,170);assert(!drops);
+    testMagic();
     equip(bow,12);assert(!drops);
     sword[0x199]=0x20;equip(sword,10);sword[0x199]=0;assert(!drops);
     sword[0x19e]=8;assert(!eligible(sword));sword[0x19e]=0;

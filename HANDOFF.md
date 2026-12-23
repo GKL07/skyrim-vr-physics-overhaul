@@ -1,6 +1,33 @@
 # Developer handoff
 
-## Alpha 5
+## Alpha 6 · Enchantment protection
+
+Use `make wheel` for the current ZIP. See [ENCHANTMENTS.md](ENCHANTMENTS.md)
+for the in-game comparison. The earlier physical path is described below.
+
+- src/enchant.h checks the base TESEnchantableForm pointer at weapon
+  offset 0x90, SPEL in the other hand, and the worn list presence bits
+  for ExtraEnchantment (0x9B) and ExtraCharge (0x28). Empty and full
+  charges are both protected. Unknown extras and ambiguous stacks
+  continue to fail the original plain-item checks.
+- src/wheel.c consumes a protected equip once. A later change to the
+  spell hand or expiry of a buff does not schedule a drop. The SKSE task
+  checks again before RemoveItem, including changes after scheduling.
+- MagicTarget::ForEachActiveEffect (VR 0x558580) visits the player's
+  effects on the task thread. It checks the source weapon and timed
+  effects originating from Conduit.esp through the spell or base effect
+  TESFileArray. This is a heuristic. No Conduit script or plugin data
+  was available to establish which effects represent an infusion.
+  Permanent helper abilities alone should not suppress plain handoffs.
+- tests/wheel.c exercises both hands, charge and enchantment markers,
+  effects in combination, delayed changes and the plain handoff. These
+  checks establish that protected items never reach the removal call
+  in the simulation. The equipped path delegates hits to the game.
+  A physical grip with both effects remains open work. Verify the
+  infusion's equip and unequip events and charge consumption before
+  attempting to forward an on-hit effect. Avoid duplicate casting.
+
+## Alpha 5 physical path retained in Alpha 6
 
 Run `make test` for the host suites or `make wheel` for tests, the Windows
 x64 DLL and the direct MO2 archive. Use Zig 0.13.0, GNU objdump, Python 3

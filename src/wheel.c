@@ -1,11 +1,12 @@
-// Alpha 5. An eligible equip becomes a real dropped reference. No duplicate
+// Alpha 6. An eligible equip becomes a real dropped reference. No duplicate
 // model, permanent collision hook, inventory return or grip weight settings.
 #include "vr.h"
 #include "strike.h"
+#include "enchant.h"
 #ifdef HOST_TEST
 #include "wheel_host.h"
 #else
-#define SVR_LOG_FILE L"SVRPhysics-alpha5.log"
+#define SVR_LOG_FILE L"SVRPhysics-alpha6.log"
 #include "platform.h"
 #define MODULE ((Byte*)GetModuleHandleW(NULL))
 #define COUNT ((ItemCount)(image+0x1f7ed0))
@@ -301,12 +302,19 @@ static void run(Task *t) {
         announce("Handoff skipped - equipment changed or hand busy");
         return;
     }
-    void *list=instance(p,form,left,COUNT);
-    if (!list) {
+    // The other hand, the worn instance and active effects can all change
+    // after slot observation. Make the final decision on the SKSE task.
+    const char *keep=magicEquip(p,form,left);
+    if (keep) { announce(keep);return; }
+    void *list=singleList(p,form,COUNT);
+    Byte *bits=list ? ptr(list,8) : NULL;
+    if (enchantedInstance(bits)) { announce(enchantedNotice);return; }
+    if (!plain(bits,left)) {
         announce("Handoff skipped - use one plain, unmodified weapon");
         return;
     }
-    // Resolve the exact extra list again on the task thread, then commit once.
+    if (infused(p,form)) { announce(infusionNotice);return; }
+    // No write to inventory precedes this single drop.
     U32 handle=drop(p,form,list);
     if (!handle || handle==UINT32_MAX) {
         announce("Drop not confirmed - check floor and inventory");
@@ -374,6 +382,14 @@ static void observe(void *p) {
             if (s->pending) note(i ? "Observed left melee equip." : "Observed right melee equip.");
         }
         if (!s->pending) continue;
+        // Latch the decision for this equip. Removing a spell later
+        // must not suddenly drop the weapon carrying the infusion.
+        const char *keep=magicEquip(p,form,i);
+        if (keep) {
+            s->pending=false;
+            announce(keep);
+            continue;
+        }
         if (++s->stable<5) continue;
         if (s->stable>75) { s->pending=false;announce("Equip skipped - HIGGS hand busy");continue; }
         if (request.queued || transfer.handle || !freeHand(i^swap)) continue;
@@ -406,9 +422,9 @@ static void before(void) {
     if (warmup) {
         observe(p);
         if (--warmup==0) {
-            announce(!enabled ? "SVR Physics 5 OFF - F8 to enable" :
-                     penetrate && planck && registered ? "SVR Physics 5 - equip a plain sword" :
-                     "SVR Physics 5 - handoff only, no penetration");
+            announce(!enabled ? "SVR Physics 6 OFF - F8 to enable" :
+                     penetrate && planck && registered ? "SVR Physics 6 - equip a plain sword" :
+                     "SVR Physics 6 - handoff only, no penetration");
             sendUI();
         }
         return;
@@ -491,7 +507,7 @@ static void message(Message *m) {
 }
 EXPORT bool SKSEPlugin_Query(const Skse *skse,Info *info) {
     if (!info) return false;
-    *info=(Info){1,"SVRPhysics",5};
+    *info=(Info){1,"SVRPhysics",6};
     return skse && !skse->editor && skse->runtime==VR_1415;
 }
 EXPORT bool SKSEPlugin_Load(const Skse *skse) {
@@ -502,7 +518,7 @@ EXPORT bool SKSEPlugin_Load(const Skse *skse) {
     plugin=skse->handle();
     if (!image || !bus || !bus->listen || !bus->dispatch || !tasks || !tasks->add || plugin==UINT32_MAX) return false;
     paths();
-    note("=== SVRPhysics v0.1.0-alpha.5 ===");
+    note("=== SVRPhysics v0.1.0-alpha.6 ===");
     // Fail closed if the INI is missing. No inherited Alpha 2 options.
     enabled=option(L"PhysicalEquips",0)==1;
     show=option(L"ShowHUD",1)==1;
@@ -510,6 +526,8 @@ EXPORT bool SKSEPlugin_Load(const Skse *skse) {
     holdMs=option(L"LodgeSeconds",0);
     holdMs=holdMs<=30 ? holdMs*1000 : 0;
     handed=option(L"LeftHandedMode",2);
+    guardSpellHand=option(L"GuardSpellHand",1)==1;
+    guardEffects=option(L"GuardActiveEffects",1)==1;
     blocking=option(L"Blocking",0)==1;
     dismember=option(L"Dismemberment",0)==1;
     return bus->listen(plugin,"SKSE",message);

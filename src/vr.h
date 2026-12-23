@@ -23,7 +23,7 @@ static bool plain(const Byte *bits,bool left) {
     return true;
 }
 typedef int16_t (*ItemCount)(void*,void*);
-static void *instance(void *p,void *form,bool left,ItemCount count) {
+static void *singleList(void *p,void *form,ItemCount count) {
     void *extra=ptr(p,0x70);
     for (int i=0;extra && i<512;i++,extra=ptr(extra,8)) {
         if (ptr(extra,0)!=image+0x15a65d0) continue;
@@ -35,12 +35,15 @@ static void *instance(void *p,void *form,bool left,ItemCount count) {
             if (!entry || ptr(entry,0)!=form) continue;
             void *lists=ptr(entry,8);
             if (!lists || ptr(lists,8)) return NULL;
-            void *list=ptr(lists,0);
-            return list && plain(ptr(list,8),left) ? list : NULL;
+            return ptr(lists,0);
         }
         break;
     }
     return NULL;
+}
+static inline void *instance(void *p,void *form,bool left,ItemCount count) {
+    void *list=singleList(p,form,count);
+    return list && plain(ptr(list,8),left) ? list : NULL;
 }
 // Actor::RemoveItem with the hidden handle result argument and kDropping.
 // Same calling convention as HIGGS Hand::SpawnEquippedSelectedObject.
