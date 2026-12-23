@@ -1,7 +1,14 @@
 # Skyrim VR Physics Overhaul
 
-[Download the Alpha 2 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.2.zip?raw=true)
-· [Testing](TESTING.md) · [Developer handoff](HANDOFF.md)
+**For save-loading issues, test with SVRPhysics disabled first.**
+[Alpha 3 diagnostic ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.3-diagnostic.zip?raw=true)
+· [Diagnostic instructions](DIAGNOSTIC.md)
+
+Alpha 3 records SKSE events only. Build it with `make diagnostic`.
+
+## Alpha 2 gameplay experiment (on hold)
+
+[Testing](TESTING.md) · [Developer handoff](HANDOFF.md)
 
 **Experimental. Use a disposable profile.** The Windows DLL has been
 cross-compiled and tested against simulated interfaces only. Alpha 1 is

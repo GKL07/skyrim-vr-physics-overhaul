@@ -1,23 +1,6 @@
-// Windows x64 ABI subset. See README for the exact upstream revisions.
 #pragma once
-#include <stdbool.h>
-#include <stdint.h>
-#include <stddef.h>
-typedef uint32_t U32;
-typedef unsigned char Byte;
-typedef void (*Frame)(void);
-typedef struct { U32 version; const char *name; U32 pluginVersion; } Info;
-typedef struct {
-    U32 version, runtime, editorVersion, editor;
-    void *(*query)(U32);
-    U32 (*handle)(void);
-} Skse;
-typedef struct { const char *sender; U32 type, size; void *data; } Message;
-typedef struct {
-    U32 version;
-    bool (*listen)(U32,const char*,void (*)(Message*));
-    bool (*dispatch)(U32,U32,void*,U32,const char*);
-} Messaging;
+#include "skse.h"
+
 typedef struct Task Task;
 struct Task { const struct TaskMethods *methods; };
 struct TaskMethods { void (*run)(Task*); void (*dispose)(Task*); };
@@ -45,7 +28,7 @@ struct HiggsMethods {
     bool (*write)(Higgs*,const char*,double);
 };
 _Static_assert(offsetof(struct HiggsMethods,write)==39*8,"HIGGS interface 001");
-enum { VR_1415=0x010400F1, HIGGS_11010=1101000, WEAPON=0x29,
+enum { HIGGS_11010=1101000, WEAPON=0x29,
        IRON_SWORD=0x12eb7, IRON_DAGGER=0x1397e };
 static Byte *image;
 static void *ptr(const void *base, size_t off) {

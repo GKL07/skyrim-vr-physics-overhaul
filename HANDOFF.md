@@ -1,4 +1,13 @@
-# Developer handoff for v0.1.0-alpha.2
+# Developer handoff
+
+**Alpha 3 diagnostic.** A crash was reported before the save finished loading.
+The cause is unknown. The subsequent crash report and SKSE log did
+not list SVRPhysics and cannot establish a plugin failure. Follow [the diagnostic instructions](DIAGNOSTIC.md).
+The old log-only setting still ran HIGGS and equipment reads. The 90-update
+warmup only gated isolated inventory tasks. No gameplay code links into
+the diagnostic. Keep the Alpha 2 files for comparison with the test below.
+
+## Alpha 2 gameplay build
 
 ## Design goal
 
