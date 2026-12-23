@@ -7,7 +7,9 @@ test:
 	./build/test
 	$(CC) $(FLAGS) tests/startup.c -o build/test-startup
 	./build/test-startup
-build/SVRPhysics.dll: src/plugin.c src/skse.h src/vr.h src/platform.h src/compat.h
+	$(CC) $(FLAGS) -Itests tests/grip.c -o build/test-grip
+	./build/test-grip
+build/SVRPhysics.dll: src/plugin.c src/skse.h src/higgs.h src/vr.h src/platform.h src/compat.h
 	mkdir -p build
 	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -o $@
 package: test build/SVRPhysics.dll
@@ -19,3 +21,10 @@ build/startup/SVRPhysics.dll: src/startup.c src/skse.h
 	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -o $@
 diagnostic: test build/startup/SVRPhysics.dll
 	python3 installer/diagnostic.py
+
+.PHONY: grip
+build/grip/SVRPhysics.dll: src/grip.c src/higgs.h src/skse.h src/platform.h
+	mkdir -p build/grip
+	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -luser32 -o $@
+grip: test build/grip/SVRPhysics.dll
+	python3 installer/grip.py

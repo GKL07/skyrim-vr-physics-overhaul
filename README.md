@@ -1,5 +1,22 @@
 # Skyrim VR Physics Overhaul
 
+## Alpha 4 · Loose weapon grip test
+
+[Download the Alpha 4 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.4.zip?raw=true)
+· [Test and compare](GRIP.md) · [Developer handoff](HANDOFF.md)
+
+This build tests the weight and collision response of real world objects
+held through HIGGS. Install only Alpha 4. Pick up a loose sword from the
+floor, move it against a wall, release, press F8 and pick it up again to
+compare. The game HUD reports the mode and the first loose blade detected.
+Spell Wheel equipment, inventory and combat are untouched. This is still
+an experiment. The game and headset have not been tested here.
+
+Build the current version with `make grip`. The older `make package` and
+`make diagnostic` targets reproduce the older experiments below.
+
+## Previous experiments
+
 **For save-loading issues, test with SVRPhysics disabled first.**
 [Alpha 3 diagnostic ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.3-diagnostic.zip?raw=true)
 · [Diagnostic instructions](DIAGNOSTIC.md)

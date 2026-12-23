@@ -1,5 +1,29 @@
 # Developer handoff
 
+## Alpha 4 grip experiment
+
+Build with `make grip` and test with [GRIP.md](GRIP.md). Keep this build
+separate from the isolated drop path. src/grip.c links neither plugin.c
+nor startup.c. It uses the shared HIGGS interface declarations in higgs.h.
+The one direct game call is ShowHUDMessage via VR Address Library ID 52050
+(0x908170) from a main-thread SKSE task, guarded by the exact VR runtime.
+
+HIGGS decides between its legacy and constraint-based grab in
+Hand::ShouldUsePhysicsBasedGrab before it fires the grabbed callback.
+ForcePhysicsGrab therefore applies to all new grabs while the mode is on.
+The other overrides are conditional on held references before HIGGS Update.
+Hand::Update caps motor force by object mass times grabConstraintMaxForceToMassRatio.
+Lowering that cap and the linear/angular tau targets changes how rapidly
+the blade follows. A slower-moving sword should be able to press into a
+wall with less force. Verify this at different refresh rates. Restore
+settings after each update and check for side effects on another hand.
+Shared setting changes can affect both hands if a second grab begins
+inside the same HIGGS update. No save records or third-party INI writes.
+
+The equipment-to-physical handoff and independent combat are still open.
+This experiment tests loose grips without reviving the unverified drop
+path. Do not interpret a successful Alpha 3 load as a gameplay test.
+
 **Alpha 3 diagnostic.** A crash was reported before the save finished loading.
 The cause is unknown. The subsequent crash report and SKSE log did
 not list SVRPhysics and cannot establish a plugin failure. Follow [the diagnostic instructions](DIAGNOSTIC.md).
