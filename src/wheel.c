@@ -1,0 +1,516 @@
+// Alpha 5. An eligible equip becomes a real dropped reference. No duplicate
+// model, permanent collision hook, inventory return or grip weight settings.
+#include "vr.h"
+#include "strike.h"
+#ifdef HOST_TEST
+#include "wheel_host.h"
+#else
+#define SVR_LOG_FILE L"SVRPhysics-alpha5.log"
+#include "platform.h"
+#define MODULE ((Byte*)GetModuleHandleW(NULL))
+#define COUNT ((ItemCount)(image+0x1f7ed0))
+#define RESOLVE resolve
+static bool switchDown(void) {
+    DWORD owner=0;
+    GetWindowThreadProcessId(GetForegroundWindow(),&owner);
+    return owner==GetCurrentProcessId() && (GetAsyncKeyState(VK_F8)&0x8000)!=0;
+}
+static void hud(const char *line) {
+    typedef void (*Notify)(const char*,const char*,bool);
+    ((Notify)(image+0x908170))(line,NULL,true);
+}
+static uint64_t millis(void) { return GetTickCount64(); }
+static bool motion(void *node,unsigned type) {
+    typedef bool (*Motion)(void*,unsigned,bool,bool,bool);
+    return ((Motion)(image+0xdfd160))(node,type,false,false,true);
+}
+static void layer(void *node,unsigned value) {
+    typedef void (*Layer)(void*,unsigned);
+    ((Layer)(image+0xe03350))(node,value);
+}
+static void place(void *ref,Pose p) {
+    typedef void (*Move)(void*,const Point*);
+    Point a=angles(p.axes);
+    ((Move)(image+0x2a7c50))(ref,&a);
+    ((Move)(image+0x2a8010))(ref,&p.pos);
+}
+static bool subscribe(void *sink) {
+    typedef Byte *(*Sources)(void);
+    typedef void (*Listen)(void*,void*);
+    Byte *sources=((Sources)(image+0x1964c0))();
+    // TESHitEvent is source 17. This is named unk630 in the VR SDK,
+    // but its actual offsetof is 0x5d8 (the next member is at 0x630).
+    if (!sources) return false;
+    ((Listen)(image+0x571c00))(sources+0x5d8,sink);
+    return true;
+}
+#endif
+
+typedef struct PlanckAPI PlanckAPI;
+struct PlanckAPI { const struct PlanckVtable *api; };
+struct PlanckVtable {
+    U32 (*build)(PlanckAPI*);
+    Frame unused[11];
+    Hit *(*current)(PlanckAPI*);
+};
+static Messaging *bus;
+static Tasks *tasks;
+static U32 plugin,epoch;
+static Higgs *h;
+static PlanckAPI *planck;
+static bool ready,playing,enabled,down,swap,show,penetrate,registered;
+static U32 warmup,holdMs,handed;
+static const char *notice;
+static bool uiQueued;
+static void announce(const char *text) {
+    note(text);
+    if (show) notice=text;
+}
+static void draw(Task *t) {
+    (void)t;
+    if (playing && notice) hud(notice);
+    notice=NULL;
+}
+static void finishUI(Task *t) { (void)t; uiQueued=false; }
+static const struct TaskMethods uiMethods={draw,finishUI};
+static Task uiTask={&uiMethods};
+static void sendUI(void) {
+    if (notice && !uiQueued) {
+        uiQueued=true;
+        tasks->add(&uiTask);
+    }
+}
+static bool eligible(const Byte *f) {
+    int k=weaponKind(f);
+    if (k<1 || k>6 || (number(f,0x10)&0x24) || (f[0x19e]&0x88) ||
+        (f[0x199]&0x20)) return false; // non-playable, deleted, can't drop, bound
+    return true;
+}
+static bool freeHand(bool left) {
+    return !h->api->disabled(h,left) && !h->api->twoHands(h) &&
+           h->api->freeHand(h,left) && !h->api->held(h,left);
+}
+static void keepNode(void *obj) { __atomic_add_fetch((U32*)((Byte*)obj+8),1,__ATOMIC_RELAXED); }
+static void freeNode(void *obj) {
+    if (obj && !__atomic_sub_fetch((U32*)((Byte*)obj+8),1,__ATOMIC_SEQ_CST)) {
+        typedef void (*Delete)(void*);
+        ((Delete)ptr(ptr(obj,0),8))(obj);
+    }
+}
+static void keepRef(void *obj) { keepNode((Byte*)obj+0x20); }
+
+typedef struct {
+    U32 last,stable;
+    bool pending;
+} SlotWatch;
+static SlotWatch watch[2];
+static struct { U32 epoch,id; bool left,queued; } request;
+static struct { U32 handle,target,frames; bool hand; void *ref; } transfer;
+typedef struct {
+    void *ref,*node;
+    Point previous,older,travel;
+    unsigned samples;
+    bool dropped;
+} Blade;
+static Blade hands[2];
+#include "combat.h"
+
+typedef enum { CLEAR, CONTACT, INSERTED, LODGED } Phase;
+typedef struct {
+    Phase phase;
+    bool hand;
+    void *target,*bone,*ref,*node,*cell;
+    Pose grip, shifted, offset;
+    Point entry,axis;
+    float depth;
+    unsigned oldMode,oldLayer;
+    uint64_t deadline;
+} Wound;
+static Wound wound;
+static bool samePose(Pose a,Pose b) {
+    if (!(norm2(sub(a.pos,b.pos))<0.001f && fabsf(a.scale-b.scale)<0.001f)) return false;
+    for (int i=0;i<3;i++) for (int j=0;j<3;j++)
+        if (fabsf(a.axes.m[i][j]-b.axes.m[i][j])>0.001f) return false;
+    return true;
+}
+static void clearWound(void) {
+    Wound *w=&wound;
+    if (w->phase==CLEAR) return;
+    if (w->phase==LODGED) {
+        if (root(w->ref)==w->node && body(w->node)) {
+            layer(w->node,w->oldLayer);
+            if (body(w->node)[0x160]==4 && !motion(w->node,w->oldMode))
+                note("Motion restore failed. Exit without saving.");
+        }
+        note("Released lodged blade.");
+    } else if (w->phase==INSERTED && h->api->held(h,w->hand)==w->ref) {
+        Pose now;
+        h->api->getGrip(h,&now,w->hand);
+        if (samePose(now,w->shifted)) h->api->setGrip(h,w->hand,&w->grip);
+    }
+    freeNode(w->bone);
+    freeNode(w->node);
+    release(w->target);
+    release(w->ref);
+    *w=(Wound){0};
+}
+static void forget(Blade *b) {
+    release(b->ref);
+    freeNode(b->node);
+    *b=(Blade){0};
+}
+static void dropped(bool left,void *ref) {
+    // HIGGS is still processing the release. Defer any scene change.
+    if (hands[left].ref==ref) hands[left].dropped=true;
+}
+static void sample(bool hand) {
+    Blade *b=&hands[hand];
+    if (!b->ref) return;
+    if (h->api->held(h,hand)!=b->ref || root(b->ref)!=b->node || b->dropped) {
+        forget(b);
+        return;
+    }
+    Point pos=world(b->node).pos;
+    if (b->samples>=2) b->travel=sub(pos,b->older);
+    b->older=b->previous;
+    b->previous=pos;
+    if (b->samples<3) b->samples++;
+}
+
+static int onHit(void *self,Hit *e,void *source) {
+    (void)self; (void)source;
+    // Check the live event pointer before reading any extended fields.
+    if (!e || !playing || !enabled || !planck || wound.phase!=CLEAR ||
+        (e->flags&0xffffff00)!=0x59914000 || (e->flags&12) ||
+        planck->api->current(planck)!=e || !e->target || e->target[0x1a]!=0x3e ||
+        !e->source || e->source!=player() || e->source==e->target || e->projectile ||
+        !e->bone || h->api->twoHands(h)) return 0;
+    Blade *b=&hands[e->left];
+    if (!b->ref || b->dropped || b->samples<3 || h->api->held(h,e->left)!=b->ref ||
+        h->api->held(h,!e->left)==b->ref ||
+        root(b->ref)!=b->node || !belongs(e->bone,root(e->target))) return 0;
+    void *cell=ptr(b->ref,0x60);
+    if (!cell || ptr(e->source,0x60)!=cell || ptr(e->target,0x60)!=cell) return 0;
+    Pose blade=world(b->node),bone=world(e->bone);
+    Point axis;
+    float depth;
+    int kind=weaponKind(ptr(b->ref,0x40));
+    if (!validPose(bone) || (kind!=1 && kind!=2 && kind!=5)) return 0;
+    bool stab=thrust(blade,b->travel,e,kind,&axis,&depth);
+    if (!stab && (!df || !cutContact(blade,b->travel,e,kind))) {
+        note("PLANCK contact - blade direction, speed or reach outside limits.");
+        return 0;
+    }
+    Byte *hitBody=body(e->bone);
+    if (!hitBody) { note("PLANCK contact - bone has no rigid body.");return 0; }
+    U32 filter=number(hitBody,0x4c);
+    U32 mask=coverage((filter>>8)&31);
+    if (!mask || heavy(e->target,mask)) {
+        note("Strike skipped: protected or unknown body part.");
+        return 0;
+    }
+    scheduleCut(e,b->ref,cell,mask);
+    if (!stab || !penetrate) return 0;
+    keepRef(b->ref); keepRef(e->target); keepNode(e->bone); keepNode(b->node);
+    wound=(Wound){.phase=CONTACT,.hand=e->left,.ref=b->ref,.node=b->node,
+        .target=e->target,.bone=e->bone,.cell=cell,.axis=axis,.depth=depth,
+        .entry=localPoint(bone,blade.pos),.deadline=millis()+250};
+    return 0; // Continue normal damage dispatch. Never apply a second hit.
+}
+static void destroySink(void *self,unsigned flags) { (void)self; (void)flags; }
+static const struct SinkMethods {
+    void (*destroy)(void*,unsigned);
+    int (*event)(void*,Hit*,void*);
+} sinkMethods={destroySink,onHit};
+static struct { const struct SinkMethods *methods; } sink={&sinkMethods};
+
+static bool lodge(Wound *w,Pose bone,Pose blade) {
+    Byte *rigid=body(w->node);
+    if (!holdMs || !rigid || !id(w->ref)) return false;
+    unsigned type=rigid[0x160],old=number(rigid,0x4c)&127;
+    // Only a single standard loose weapon rigid body. Never move the actor.
+    if ((type!=1 && type!=2 && type!=3 && type!=6) || (old!=4 && old!=5)) return false;
+    w->oldLayer=old; w->oldMode=type;
+    w->offset.pos=localPoint(bone,blade.pos);
+    w->offset.axes=product(transpose(bone.axes),blade.axes);
+    w->offset.scale=blade.scale;
+    if (!motion(w->node,4)) {
+        if (body(w->node) && body(w->node)[0x160]==4) motion(w->node,type);
+        return false;
+    }
+    w->phase=LODGED;
+    w->deadline=millis()+holdMs;
+    layer(w->node,15); // no collision impulses into the ragdoll
+    if (!body(w->node) || body(w->node)[0x160]!=4 || (number(body(w->node),0x4c)&127)!=15) return false;
+    announce("Blade lodged - F8 releases it");
+    return true;
+}
+static bool advanceWound(void *p) {
+    Wound *w=&wound;
+    if (w->phase==CLEAR) return true;
+    if (millis()>w->deadline || w->cell!=ptr(p,0x60) || w->cell!=ptr(w->ref,0x60) ||
+        w->cell!=ptr(w->target,0x60) || root(w->ref)!=w->node ||
+        !belongs(w->bone,root(w->target))) return false;
+    Pose bone=world(w->bone),blade=world(w->node);
+    if (!validPose(bone) || !validPose(blade)) return false;
+    if (w->phase==LODGED) {
+        if (!body(w->node) || body(w->node)[0x160]!=4 || (number(body(w->node),0x4c)&127)!=15 ||
+            h->api->held(h,true)==w->ref || h->api->held(h,false)==w->ref) return false;
+        Pose next={product(bone.axes,w->offset.axes),worldPoint(bone,w->offset.pos),w->offset.scale};
+        if (!validPose(next) || norm2(sub(next.pos,blade.pos))>48*48) return false;
+        place(w->ref,next);
+        return true;
+    }
+    Point delta=sub(blade.pos,worldPoint(bone,w->entry));
+    if (!(norm2(delta)<32*32 && dot(delta,w->axis)>-3.f)) return false;
+    Blade *b=&hands[w->hand];
+    if (b->ref!=w->ref || h->api->held(h,!w->hand)==w->ref || h->api->twoHands(h)) return false;
+    if (h->api->held(h,w->hand)!=w->ref) {
+        bool held=b->dropped && w->phase==INSERTED && dot(delta,w->axis)>1 &&
+                  lodge(w,bone,blade);
+        if (!held) note("Released without lodging. Check depth, release and motion type.");
+        return held;
+    }
+    if (w->phase==CONTACT) {
+        h->api->getGrip(h,&w->grip,w->hand);
+        if (!validPose(w->grip)) return false;
+        Point advance=mul(rotate(transpose(blade.axes),w->axis),w->depth*w->grip.scale/blade.scale);
+        w->shifted=w->grip;
+        w->shifted.pos=add3(w->grip.pos,rotate(w->grip.axes,advance));
+        h->api->setGrip(h,w->hand,&w->shifted);
+        w->phase=INSERTED;
+        w->deadline=millis()+5000;
+        note("Thrust accepted. Advanced HIGGS grip.");
+    }
+    return true;
+}
+
+static void cancelTransfer(void) {
+    release(transfer.ref);
+    memset(&transfer,0,sizeof transfer);
+}
+static bool empty(void *f) { return !f || weaponKind(f)==0; }
+static void run(Task *t) {
+    (void)t;
+    if (!playing || !enabled || request.epoch!=epoch || transfer.handle) return;
+    bool left=request.left,hand=left^swap;
+    void *p=player(),*form=equipped(p,left);
+    if (!eligible(form) || id(form)!=request.id || !freeHand(hand) ||
+        !ptr(p,0x60) || !root(p) || hands[hand].ref ||
+        (weaponKind(form)<5 && equipped(p,!left)==form)) {
+        announce("Handoff skipped - equipment changed or hand busy");
+        return;
+    }
+    void *list=instance(p,form,left,COUNT);
+    if (!list) {
+        announce("Handoff skipped - use one plain, unmodified weapon");
+        return;
+    }
+    // Resolve the exact extra list again on the task thread, then commit once.
+    U32 handle=drop(p,form,list);
+    if (!handle || handle==UINT32_MAX) {
+        announce("Drop not confirmed - check floor and inventory");
+        return;
+    }
+    transfer.handle=handle;
+    transfer.target=request.id;
+    transfer.frames=150;
+    transfer.hand=hand;
+    note("Skyrim issued the drop handle.");
+}
+static void disposed(Task *t) { (void)t; request.queued=false; }
+static const struct TaskMethods methods={run,disposed};
+static Task dropTask={&methods};
+
+static void handoff(void *p) {
+    if (!transfer.handle) return;
+    bool hand=transfer.hand;
+    void *held=h->api->held(h,hand);
+    if (transfer.ref && held==transfer.ref) {
+        void *node=root(held);
+        if (node) {
+            forget(&hands[hand]);
+            keepNode(node);
+            hands[hand]=(Blade){.ref=held,.node=node};
+            transfer.ref=NULL; // transfer ownership of the lookup reference
+            cancelTransfer();
+            announce("SVR Physics - physical weapon in hand");
+            return;
+        }
+    }
+    void *now=equipped(p,hand^swap);
+    if (!transfer.frames-- || (held && held!=transfer.ref) ||
+        (!empty(now) && id(now)!=transfer.target) || h->api->disabled(h,hand)) {
+        cancelTransfer();
+        announce("Grab missed - check the floor");
+        return;
+    }
+    if (transfer.ref || !empty(now) || !freeHand(hand) || !h->api->canGrab(h,hand)) return;
+    Byte *ref=RESOLVE(transfer.handle);
+    if (!ref) return;
+    if (ref[0x1a]!=0x3d || id(ptr(ref,0x40))!=transfer.target ||
+        ptr(ref,0x60)!=ptr(p,0x60) || h->api->held(h,!hand)==ref) {
+        release(ref);
+        cancelTransfer();
+        announce("Unexpected reference - check the floor");
+        return;
+    }
+    if (!root(ref)) { release(ref);return; }
+    transfer.ref=ref;
+    h->api->grab(h,ref,hand);
+    note("HIGGS grab requested.");
+}
+
+static void observe(void *p) {
+    for (int i=0;i<2;i++) {
+        // Right first: two-handed weapons may occupy both logical slots.
+        void *form=equipped(p,i);
+        SlotWatch *s=&watch[i];
+        if (id(form)!=s->last || warmup || !enabled) {
+            s->last=id(form);
+            s->stable=0;
+            s->pending=!warmup && enabled && eligible(form) &&
+                !(i && weaponKind(form)>=5 && equipped(p,false)==form);
+            if (s->pending) note(i ? "Observed left melee equip." : "Observed right melee equip.");
+        }
+        if (!s->pending) continue;
+        if (++s->stable<5) continue;
+        if (s->stable>75) { s->pending=false;announce("Equip skipped - HIGGS hand busy");continue; }
+        if (request.queued || transfer.handle || !freeHand(i^swap)) continue;
+        s->pending=false;
+        if (weaponKind(form)>=5 && watch[!i].last==id(form)) watch[!i].pending=false;
+        request.id=s->last;
+        request.left=i;
+        request.epoch=epoch;
+        request.queued=true;
+        tasks->add(&dropTask);
+    }
+}
+static void clean(void) {
+    epoch++;
+    cancelCut();
+    memset(cooldown,0,sizeof cooldown);
+    clearWound();
+    cancelTransfer();
+    for (int i=0;i<2;i++) forget(&hands[i]);
+    memset(watch,0,sizeof watch);
+    notice=NULL;
+}
+static void before(void) {
+    if (!playing || !ready) return;
+    void *p=player();
+    if (!p || !ptr(p,0xf0) || !ptr(p,0x60) || !root(p)) {
+        if (!warmup) { clean();warmup=120; }
+        return;
+    }
+    if (warmup) {
+        observe(p);
+        if (--warmup==0) {
+            announce(!enabled ? "SVR Physics 5 OFF - F8 to enable" :
+                     penetrate && planck && registered ? "SVR Physics 5 - equip a plain sword" :
+                     "SVR Physics 5 - handoff only, no penetration");
+            sendUI();
+        }
+        return;
+    }
+    bool key=switchDown();
+    if (key && !down) {
+        if (wound.phase!=CLEAR) {
+            clearWound();
+            announce("Blade freed");
+        } else {
+            enabled=!enabled;
+            clean();
+            warmup=6;
+            announce(enabled ? "Physical equips ON" : "Physical equips OFF");
+        }
+    }
+    down=key;
+    if (enabled && !warmup) {
+        if (!advanceWound(p)) clearWound();
+        sample(false);sample(true);
+        handoff(p);
+        scheduleGuard();
+        observe(p);
+    }
+    sendUI();
+}
+static void message(Message *m) {
+    if (!m) return;
+    if (m->type==1 && !h) {
+        Higgs *(*get)(U32)=NULL;
+        bus->dispatch(plugin,0xf9279a57,&get,sizeof get,"HIGGS");
+        Higgs *api=get ? get(1) : NULL;
+        if (!api || api->api->build(api)!=HIGGS_11010) {
+            note("Inactive - HIGGS 1.10.10 required.");
+            return;
+        }
+        h=api;
+        h->api->before(h,before);
+        h->api->onDrop(h,dropped);
+        if (penetrate || dismember) {
+            PlanckAPI *(*getPlanck)(U32)=NULL;
+            bus->dispatch(plugin,0x92f38745,&getPlanck,sizeof getPlanck,"PLANCK");
+            PlanckAPI *candidate=getPlanck ? getPlanck(1) : NULL;
+            if (candidate && candidate->api->build(candidate)==80300) planck=candidate;
+        }
+        note("HIGGS connected. No physics or throw settings changed.");
+    }
+    if (!h) return;
+    if (m->type==8) {
+        if (blocking && !weaponName) {
+            intern(&weaponName,"WEAPON");
+            intern(&stopName,"AttackStop");
+            intern(&recoilName,"recoilStart");
+            blocking=weaponName && stopName && recoilName;
+        }
+        ready=true;
+        if (planck && !registered) {
+            registered=subscribe(&sink);
+            note(registered ? "Requested PLANCK hit events." : "Hit event source missing.");
+        }
+    }
+    if (m->type==2 || m->type==3 || m->type==7) {
+        playing=false;
+        clean();
+        warmup=150;
+        down=false;
+        playing=m->type==7 || (m->type==3 && m->data);
+        if (playing) {
+            swap=handed==2 ? image[0x1e71778]!=0 : handed==1;
+            if (dismember && registered && !df) {
+                Framework *api=NULL;
+                bus->dispatch(plugin,0x46440000,&api,sizeof api,"DismemberingFramework");
+                if (api && api->api->version(api)==0x10002) df=api;
+                note(df ? "Dismembering Framework API 1.0.2 ready." : "Dismembering Framework unavailable.");
+            }
+            note("Game loaded. Sampling equipment baseline.");
+        }
+    }
+    if (m->type==4) { cancelCut();clearWound(); }
+}
+EXPORT bool SKSEPlugin_Query(const Skse *skse,Info *info) {
+    if (!info) return false;
+    *info=(Info){1,"SVRPhysics",5};
+    return skse && !skse->editor && skse->runtime==VR_1415;
+}
+EXPORT bool SKSEPlugin_Load(const Skse *skse) {
+    if (!skse || skse->editor || skse->runtime!=VR_1415 || !skse->handle || !skse->query) return false;
+    image=MODULE;
+    bus=skse->query(SKSE_MESSAGING);
+    tasks=skse->query(4);
+    plugin=skse->handle();
+    if (!image || !bus || !bus->listen || !bus->dispatch || !tasks || !tasks->add || plugin==UINT32_MAX) return false;
+    paths();
+    note("=== SVRPhysics v0.1.0-alpha.5 ===");
+    // Fail closed if the INI is missing. No inherited Alpha 2 options.
+    enabled=option(L"PhysicalEquips",0)==1;
+    show=option(L"ShowHUD",1)==1;
+    penetrate=option(L"Penetration",0)==1;
+    holdMs=option(L"LodgeSeconds",0);
+    holdMs=holdMs<=30 ? holdMs*1000 : 0;
+    handed=option(L"LeftHandedMode",2);
+    blocking=option(L"Blocking",0)==1;
+    dismember=option(L"Dismemberment",0)==1;
+    return bus->listen(plugin,"SKSE",message);
+}

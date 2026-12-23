@@ -9,6 +9,8 @@ test:
 	./build/test-startup
 	$(CC) $(FLAGS) -Itests tests/grip.c -o build/test-grip
 	./build/test-grip
+	$(CC) $(FLAGS) -Itests tests/wheel.c -lm -o build/test-wheel
+	./build/test-wheel
 build/SVRPhysics.dll: src/plugin.c src/skse.h src/higgs.h src/vr.h src/platform.h src/compat.h
 	mkdir -p build
 	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -o $@
@@ -28,3 +30,10 @@ build/grip/SVRPhysics.dll: src/grip.c src/higgs.h src/skse.h src/platform.h
 	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -luser32 -o $@
 grip: test build/grip/SVRPhysics.dll
 	python3 installer/grip.py
+
+.PHONY: wheel
+build/wheel/SVRPhysics.dll: src/wheel.c src/strike.h src/combat.h src/vr.h src/higgs.h src/skse.h src/platform.h
+	mkdir -p build/wheel
+	$(ZIG) cc -target x86_64-windows-gnu $(FLAGS) -shared -s $< -lkernel32 -luser32 -o $@
+wheel: test build/wheel/SVRPhysics.dll
+	python3 installer/wheel.py

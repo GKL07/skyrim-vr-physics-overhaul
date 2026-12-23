@@ -52,7 +52,7 @@ static U32 drop(void *p,void *form,void *list) {
     return handle;
 }
 typedef bool (*Resolve)(const U32*,void**);
-static void *resolve(U32 handle) {
+static inline void *resolve(U32 handle) {
     void *ref=NULL;
     ((Resolve)(image+0x143180))(&handle,&ref);
     return ref;

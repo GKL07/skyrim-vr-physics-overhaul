@@ -1,0 +1,199 @@
+#define HOST_TEST
+#include "../src/wheel.c"
+static Byte actor[256],process[256],extra[24],changes[16],node[16],entry[24],
+    lists[16],list[16],bits[24],sword[512],bow[512],ref[256],table[1024],
+    loaded[128],bladeNode[256],weaponCollision[64],wrapper[32],rigid[512],
+    enemy[256],enemy3d[128],skeleton[256],bone[256],boneCol[64],bWrap[32],bBody[512],
+    enemyExtra[24],armorChanges[16],armorNode[16],armorEntry[24],armor[512];
+static Pose identity={.axes={.m={{1,0,0},{0,1,0},{0,0,1}}},.scale=1}, grip;
+static int count=1,drops,grabs,cuts,signals;
+static Byte processes[96],otherProcess[256],enemySword[256],damage[144];
+static U32 handles[]={99};
+static bool removed;
+static void *enemyWeapon(void *a) { assert(a==enemy);return enemySword; }
+static bool signalGraph(void *a,const char **name) {
+    assert(a==enemy && !strcmp(*name,signals%2 ? "recoilStart" : "AttackStop"));
+    signals++;
+    return true;
+}
+static size_t apiVersion(Framework *api) { (void)api;return 0x10002; }
+static bool already(Framework *api,void *a,const char **name) {
+    (void)api;assert(a==enemy && *name==ptr(bone,0x10));return removed;
+}
+static void requestCut(Framework *api,void *a,const char **name,void *p,void *form,const void *params) {
+    assert(!already(api,a,name) && p==actor && form==sword && !params && killed);
+    cuts++;
+}
+static const struct DfMethods dfApi={apiVersion,requestCut,NULL,already};
+static Framework mockDf={&dfApi};
+static bool busy,miss;
+static void *heldRef[2];
+static Task *queue[8];
+static int queued;
+static Frame pre;
+static void (*callback)(Message*);
+static void (*dropCb)(bool,void*);
+static Hit *event;
+static U32 build(Higgs *x) { (void)x;return HIGGS_11010; }
+static bool available(Higgs *x,bool l) { (void)x;return !busy && !heldRef[l]; }
+static bool disabled(Higgs *x,bool l) { (void)x;(void)l;return false; }
+static bool both(Higgs *x) { (void)x;return false; }
+static void *held(Higgs *x,bool l) { (void)x;return heldRef[l]; }
+static void grab(Higgs *x,void *r,bool l) { (void)x;assert(r==ref);grabs++;if (!miss) heldRef[l]=r; }
+static void *getGrip(Higgs *x,void *out,bool l) { (void)x;(void)l;memcpy(out,&grip,sizeof grip);return out; }
+static void setGrip(Higgs *x,bool l,const void *p) { (void)x;(void)l;memcpy(&grip,p,sizeof grip); }
+static void first(Higgs *x,Frame f) { (void)x;pre=f; }
+static void dropEvent(Higgs *x,void (*cb)(bool,void*)) { (void)x;dropCb=cb; }
+static Higgs *higgsApi(U32 rev) {
+    static const struct HiggsMethods api={.build=build,.freeHand=available,.disabled=disabled,
+        .canGrab=available,.twoHands=both,.held=held,.grab=grab,.before=first,
+        .onDrop=dropEvent,.getGrip=getGrip,.setGrip=setGrip};
+    static Higgs mock={&api};
+    assert(rev==1);return &mock;
+}
+static int16_t countItems(void *c,void *f) { assert(c==changes && f==sword);return count; }
+static void *lookup(U32 n) {
+    if (n==99) { keepRef(enemy);return enemy; }
+    if (n==77) { keepRef(actor);return actor; }
+    assert(n==42 && number(ref,0x28)==1);keepRef(ref);return ref;
+}
+static void removeItem(void *a,U32 *out,void *f,int n,int reason,void *l,void *to,void *where,void *rot) {
+    assert(a==actor && f==sword && n==1 && reason==3 && l==list && !to && !where && !rot);
+    drops++;*out=42;put(process,0xf8,NULL);put(process,0xf0,NULL);
+}
+static bool listen(U32 n,const char *sender,void (*cb)(Message*)) {
+    assert(n==77 && !strcmp(sender,"SKSE"));callback=cb;return true;
+}
+static U32 planckBuild(PlanckAPI *p) { (void)p;return 80300; }
+static Hit *current(PlanckAPI *p) { (void)p;return event; }
+static PlanckAPI *getPlanck(U32 rev) {
+    static const struct PlanckVtable api={.build=planckBuild,.current=current};
+    static PlanckAPI mock={&api};
+    assert(rev==1);return &mock;
+}
+static bool dispatch(U32 n,U32 type,void *data,U32 size,const char *name) {
+    assert(n==77 && size==8);
+    if (type==0x46440000) {
+        assert(!strcmp(name,"DismemberingFramework")); *(Framework**)data=&mockDf;
+    } else if (type==0x92f38745) { assert(!strcmp(name,"PLANCK")); *(PlanckAPI *(**)(U32))data=getPlanck; }
+    else { assert(type==0xf9279a57 && !strcmp(name,"HIGGS")); *(Higgs *(**)(U32))data=higgsApi; }
+    return true;
+}
+static void add(Task *t) { assert(queued<8);queue[queued++]=t; }
+static void flush(void) {
+    for (int i=0;i<queued;i++) {
+        Task *t=queue[i];
+        t->methods->run(t);t->methods->dispose(t);
+    }
+    queued=0;
+}
+static void *query(U32 n) {
+    static Messaging m={2,listen,dispatch};
+    static Tasks t={2,add};
+    return n==4?(void*)&t:n==5?(void*)&m:NULL;
+}
+static U32 handle(void) { return 77; }
+static void send(U32 type) { Message m={"SKSE",type,0,(void*)1};callback(&m); }
+static void frames(int n) { while(n--) {clockMs+=14;pre();flush();} }
+static void equip(void *f,int n) { put(process,0xf8,f);frames(n); }
+static void pose(Byte *obj,float y) {
+    Pose p=identity;p.pos.y=y;memcpy(obj+0x7c,&p,sizeof p);
+}
+static void setup(void) {
+    put(module,0x2feb9f0,actor);put(actor,0,table);put(table,0x56*8,removeItem);
+    num(actor,0x14,0x14);actor[0x1a]=0x3e;put(actor,0xf0,process);put(actor,0x60,actor);
+    put(actor,0x70,extra);put(extra,0,module+0x15a65d0);put(extra,16,changes);
+    put(changes,8,actor);put(changes,0,node);put(node,0,entry);put(entry,0,sword);
+    put(entry,8,lists);put(lists,0,list);put(list,8,bits);bits[2]=0x40;
+    num(sword,0x14,IRON_SWORD);sword[0x1a]=WEAPON;sword[0x19d]=1;
+    num(bow,0x14,123);bow[0x1a]=WEAPON;bow[0x19d]=7;
+    put(ref,0x40,sword);put(ref,0x60,actor);ref[0x1a]=0x3d;num(ref,0x14,0xff001122);
+    put(actor,0x68,loaded);put(ref,0x68,loaded);put(loaded,0x68,bladeNode);
+    put(bladeNode,0x40,weaponCollision);put(weaponCollision,0x20,wrapper);put(wrapper,0x10,rigid);
+    layer(bladeNode,5);motion(bladeNode,3);
+    enemy[0x1a]=0x3e;put(enemy,0x60,actor);put(enemy,0x68,enemy3d);put(enemy3d,0x68,skeleton);
+    put(bone,0x30,skeleton);put(bone,0x40,boneCol);put(boneCol,0x20,bWrap);put(bWrap,0x10,bBody);
+    num(bBody,0x4c,8|(3<<8));num(bone,8,1);num(bladeNode,8,1);
+    num(enemy,0x28,1);num(ref,0x28,1);
+    num(actor,0x28,1);num(enemy,0x14,100);put(bone,0x10,"NPC Spine2 [Spn2]");
+    put(enemy,0xf0,otherProcess);put(otherProcess,0xf8,sword);
+    put(module,0x1f831b0,processes);put(processes,0x30,handles);
+    num(processes,0x38,1);num(processes,0x40,1);
+    Point center={0,23,0};float radius=33;
+    memcpy(bladeNode+0xe4,&center,sizeof center);memcpy(bladeNode+0xf0,&radius,sizeof radius);
+    pose(bone,30);pose(bladeNode,0);grip=identity;
+    put(enemy,0x70,enemyExtra);put(enemyExtra,0,module+0x15a65d0);put(enemyExtra,16,armorChanges);
+    put(armorChanges,8,enemy);put(armorChanges,0,armorNode);put(armorNode,0,armorEntry);
+    put(armorEntry,0,armor);put(armorEntry,8,lists);armor[0x1a]=0x1a;num(armor,0x1b8,4);
+}
+static void verifyClean(void) {
+    assert(wound.phase==CLEAR && number(bone,8)==1 && number(bladeNode,8)==1);
+    assert(number(ref,0x28)==1 && number(enemy,0x28)==1);
+    assert(rigid[0x160]==3 && number(rigid,0x4c)==5);
+}
+static void hit(Hit *e) { assert(!sink.methods->event(listener,e,NULL)); }
+static void stab(Hit *e) {
+    pose(bladeNode,0);frames(3);pose(bladeNode,3);frames(1);
+    hit(e);assert(wound.phase==CONTACT);
+    frames(1);assert(wound.phase==INSERTED && grip.pos.y>3);
+    pose(bladeNode,3+grip.pos.y);frames(1);
+}
+int main(void) {
+    setup();
+    Skse sk={.query=query,.handle=handle};Info info;
+    assert(!SKSEPlugin_Query(&sk,&info));sk.runtime=0x010400f1;
+    assert(SKSEPlugin_Query(&sk,&info) && SKSEPlugin_Load(&sk));
+    send(1);send(8);send(3);assert(listener==&sink && pre && dropCb && enabled);
+    equip(sword,170);assert(!drops);
+    equip(bow,12);assert(!drops);
+    sword[0x199]=0x20;equip(sword,10);sword[0x199]=0;assert(!drops);
+    sword[0x19e]=8;assert(!eligible(sword));sword[0x19e]=0;
+    equip(NULL,1);equip(sword,4);pre();assert(request.queued);
+    put(process,0xf8,bow);flush();assert(!drops);
+    equip(NULL,1);equip(sword,4);pre();send(2);send(3);flush();frames(160);assert(!drops);
+    count=2;equip(NULL,1);equip(sword,10);count=1;assert(!drops);
+    bits[17]=1;equip(NULL,1);equip(sword,10);bits[17]=0;assert(!drops);
+    busy=true;equip(NULL,1);equip(sword,90);busy=false;frames(2);assert(!drops);
+    equip(NULL,1);equip(sword,12);assert(grabs==1 && drops==1 && heldRef[0]==ref);
+    assert(df==&mockDf && blocking);
+    Pose incoming={.axes={.m={{0,1,0},{-1,0,0},{0,0,1}}},.pos={-30,32,10},.scale=1};
+    memcpy(enemySword+0x7c,&incoming,sizeof incoming);
+    num(enemy,0xc0,2u<<28);frames(1);assert(!signals);
+    num(enemy,0xfc,77);frames(1);assert(!signals); // near miss
+    incoming.pos.z=0;memcpy(enemySword+0x7c,&incoming,sizeof incoming);
+    num(enemy,0xc0,0);frames(1);assert(!signals); // idle
+    num(enemy,0xc0,2u<<28);frames(3);assert(signals==2 && number(actor,0x28)==1);
+    num(enemy,0xc0,0);
+    Hit e={.target=enemy,.source=actor,.flags=0x59914000,.pos={0,30,0},.velocity={0,160,0},.bone=bone};
+    pose(bladeNode,2);frames(1);hit(&e);assert(wound.phase==CLEAR);
+    event=&e;e.flags|=8;hit(&e);assert(wound.phase==CLEAR);e.flags&=~8;
+    e.velocity=(Point){160,0,0};hit(&e);assert(wound.phase==CLEAR);e.velocity=(Point){0,160,0};
+    e.left=true;hit(&e);assert(wound.phase==CLEAR);e.left=false;
+    num(armor,0x1bc,1);hit(&e);assert(wound.phase==CLEAR);
+    num(armor,0x1b8,8); // heavy gloves do not cover a torso hit
+    stab(&e);pose(bladeNode,-5);frames(1);assert(wound.phase==CLEAR && samePose(grip,identity));
+    e.data=damage;num(damage,0x80,32);
+    stab(&e);assert(cuts==0);send(4); // fatal flag alone, still alive
+    killed=true;removed=true;stab(&e);assert(cuts==0);send(4);
+    removed=false;stab(&e);assert(cuts==1);send(4);
+    e.velocity=(Point){145,0,0};hands[0].travel=(Point){2,0,0};
+    hit(&e);flush();assert(wound.phase==CLEAR && cuts==2);
+    hit(&e);send(4);flush();assert(cuts==2 && !cut.actor);
+    e.velocity=(Point){0,160,0};e.data=NULL;killed=false;
+    stab(&e);dropCb(false,ref);heldRef[0]=NULL;frames(1);
+    assert(wound.phase==LODGED && rigid[0x160]==4 && number(rigid,0x4c)==15);
+    float beforeMove=world(bladeNode).pos.y;
+    pose(bone,35);frames(1);assert(poses==1 && fabsf(world(bladeNode).pos.y-beforeMove-5)<0.001f);
+    clockMs+=13000;frames(1);verifyClean();
+    miss=true;equip(sword,180);assert(drops==2 && grabs==2 && !transfer.handle);verifyClean();
+    miss=false;bits[2]=0x80;put(process,0xf0,sword);frames(15);
+    assert(heldRef[1]==ref && drops==3 && grabs==3);
+    e.left=true;stab(&e);dropCb(true,ref);heldRef[1]=NULL;frames(1);
+    assert(wound.phase==LODGED);pressed=true;frames(1);pressed=false;frames(1);
+    assert(enabled);verifyClean();
+    send(2);verifyClean();heldRef[1]=NULL;
+    send(3);frames(160);pressed=true;frames(1);pressed=false;frames(10);
+    equip(sword,10);assert(!enabled && drops==3);
+    assert(fabsf(angles(identity.axes).x)<0.001);
+    puts("PASS: physical equips, both hands, revalidation, PLANCK thrust, armor, extraction, lodging, timed release, F8, swing interruption and DF gating");
+}

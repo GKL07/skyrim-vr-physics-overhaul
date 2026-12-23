@@ -1,6 +1,22 @@
 # Skyrim VR Physics Overhaul
 
-## Alpha 4 · Loose weapon grip test
+## Alpha 5 · Physical melee test
+
+[Download the Alpha 5 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.5.zip?raw=true)
+· [Install and test](WHEEL.md) · [Developer handoff](HANDOFF.md)
+
+**Experimental. Use a disposable save and exit without saving.** Disable
+earlier SVRPhysics builds and restart Skyrim. Equip one plain sword via
+Spell Wheel after the startup message. This build uses the real inventory
+item and the normal HIGGS grip. It tests thrusts, temporary lodging,
+weapon contact and recoil, and Dismembering Framework requests.
+It also sees qualifying equips outside Spell Wheel. A missed grab can
+leave the item on the floor. No headset test has been performed here.
+
+Build the current version with `make wheel`. Older targets and their
+instructions below describe historical experiments only.
+
+## Historical Alpha 4 · Loose weapon grip test
 
 [Download the Alpha 4 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.4.zip?raw=true)
 · [Test and compare](GRIP.md) · [Developer handoff](HANDOFF.md)
@@ -12,7 +28,7 @@ compare. The game HUD reports the mode and the first loose blade detected.
 Spell Wheel equipment, inventory and combat are untouched. This is still
 an experiment. The game and headset have not been tested here.
 
-Build the current version with `make grip`. The older `make package` and
+Build Alpha 4 with `make grip`. The older `make package` and
 `make diagnostic` targets reproduce the older experiments below.
 
 ## Previous experiments
@@ -60,10 +76,10 @@ combat. Do not use that preset on an active character.
 Use Linux with GCC, Make, Python 3, GNU binutils and Zig 0.13.0 on PATH.
 
     make test
-    make package
+    make wheel
 
 Or install the ziglang==0.13.0 Python wheel and use
-`make ZIG=/absolute/path/to/ziglang/zig package`. Generated files go in
+`make ZIG=/absolute/path/to/ziglang/zig wheel`. Generated files go in
 build/. Only versioned MO2 archives belong in releases/. Each installer
 choice installs just SVRPhysics.dll and SVRPhysics.ini under SKSE/Plugins.
 No external dependencies, saves or user logs are bundled.

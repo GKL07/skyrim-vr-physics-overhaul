@@ -10,7 +10,9 @@ typedef struct Higgs Higgs;
 struct Higgs { const struct HiggsMethods *api; };
 struct HiggsMethods {
     U32 (*build)(Higgs*);
-    Frame unused1[6];
+    Frame unused1[2];
+    void (*onDrop)(Higgs*,void (*)(bool,void*));
+    Frame unused4[3];
     void (*grab)(Higgs*,void*,bool);
     void *(*held)(Higgs*,bool);
     bool (*freeHand)(Higgs*,bool);
@@ -23,7 +25,10 @@ struct HiggsMethods {
     Frame unused20[10];
     void (*before)(Higgs*,Frame);
     void (*after)(Higgs*,Frame);
-    Frame unused32[6];
+    Frame unused32[4];
+    // MS x64 member function returning NiTransform via hidden result buffer.
+    void *(*getGrip)(Higgs*,void*,bool);
+    void (*setGrip)(Higgs*,bool,const void*);
     bool (*read)(Higgs*,const char*,double*);
     bool (*write)(Higgs*,const char*,double);
 };

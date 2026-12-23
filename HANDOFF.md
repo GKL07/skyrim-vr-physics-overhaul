@@ -1,5 +1,47 @@
 # Developer handoff
 
+## Alpha 5
+
+Run `make test` for the host suites or `make wheel` for tests, the Windows
+x64 DLL and the direct MO2 archive. Use Zig 0.13.0, GNU objdump, Python 3
+and a C11 host compiler. See [WHEEL.md](WHEEL.md) for the headset test.
+
+- src/wheel.c is a separate plugin entry point. The SKSE post-load
+  handshake and HIGGS callbacks do not write any HIGGS settings. The
+  initial 150 updates record the equipped slots. A new stable melee
+  equip schedules one SKSE task. Revalidation checks the form, count,
+  worn extra list and free hand. The real drop handle is resolved and
+  compared to the reference held by HIGGS. There is no retry that
+  removes another item. See src/vr.h and src/higgs.h.
+- src/strike.h and src/wheel.c check TESHitEvent against PLANCK 001's
+  current event, the matching hand, recent weapon travel, impact point,
+  velocity, skeleton and armor. This infers contact from hand and motion.
+  PLANCK does not identify the exact collider in its event. A thrust
+  shifts the desired hand-relative transform. A release during insertion
+  can temporarily keyframe the dropped weapon and follow a bone in local
+  space. Only one wound is tracked. Verify motion and layer restoration,
+  actual depth, regrabs, cell changes, death and equipment loss in VR.
+- src/combat.h tests a segment from the loose model's bound against a
+  swinging NPC's WEAPON node using live animation poses. It checks the
+  NPC's target and queues graph events through an SKSE task. The result
+  needs a health comparison with an unblocked swing. There is no patch
+  to the melee hit routine and no fixed OAR animation time window.
+- [Dismembering Framework 1.2.3](https://github.com/Seb263/SkyrimSE_DismemberingFramework/blob/eacedd8c4bcae4a7d915fd36f492d27d7e38be89/src/API.cpp)
+  receives a named node through API 1.0.2 after the event. The task
+  rechecks death, armor and bone ownership. Its null parameter overload
+  forces execution and ignores the Framework armor and probability checks.
+  Avoid passing compiler-specific std::string objects across the DLL boundary.
+  Test this separately from native DF processing and keep the option off
+  if you want DF's ordinary chance and MCM rules.
+- tests/wheel.c simulates runtime and callback behavior. Its synthetic
+  memory cannot verify Windows calling conventions, game pointer offsets,
+  SKSE task order, physics, damage, animation graphs, DF or save safety.
+  Verify against the [SKSEVR mirror](https://github.com/SkyrimAlternativeDevelopers/sksevr-mirror/tree/76e8afaf2253851ca22a209e456620430df16fc2)
+  and [PLANCK source](https://github.com/adamhynek/activeragdoll/tree/e5f62cc055f9e3d7be64066e40b31c6fca697f5b).
+  See the upstream links below for HIGGS and WeaponCollision.
+
+The following sections document earlier builds.
+
 ## Alpha 4 grip experiment
 
 Build with `make grip` and test with [GRIP.md](GRIP.md). Keep this build
