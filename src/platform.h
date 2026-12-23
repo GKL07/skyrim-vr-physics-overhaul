@@ -5,7 +5,7 @@
 static WCHAR ini[MAX_PATH], logFile[MAX_PATH];
 static void paths(void) {
     DWORD n=GetTempPathW(MAX_PATH,logFile);
-    if (n && n<MAX_PATH-30) lstrcatW(logFile,L"SVRPhysics-alpha1.log");
+    if (n && n<MAX_PATH-30) lstrcatW(logFile,L"SVRPhysics-alpha2.log");
     else logFile[0]=0;
     n=GetModuleFileNameW(NULL,ini,MAX_PATH);
     if (!n || n>=MAX_PATH-48) { ini[0]=0; return; }
@@ -24,3 +24,4 @@ static void note(const char *line) {
 static U32 option(const WCHAR *key,U32 fallback) {
     return ini[0] ? GetPrivateProfileIntW(L"SVRPhysics",key,fallback,ini) : fallback;
 }
+static bool present(const char *dll) { return GetModuleHandleA(dll)!=NULL; }

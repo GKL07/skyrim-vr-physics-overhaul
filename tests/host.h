@@ -12,3 +12,5 @@ static int16_t countItems(void*,void*);
 static void *lookup(U32);
 #define COUNT countItems
 #define RESOLVE lookup
+static const char *loadedDll;
+static bool present(const char *dll) { return loadedDll && !strcmp(loadedDll,dll); }

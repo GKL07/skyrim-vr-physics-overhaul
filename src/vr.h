@@ -45,7 +45,7 @@ struct HiggsMethods {
     bool (*write)(Higgs*,const char*,double);
 };
 _Static_assert(offsetof(struct HiggsMethods,write)==39*8,"HIGGS interface 001");
-enum { VR_1415=0x010400F0, HIGGS_11010=1101000, WEAPON=0x29,
+enum { VR_1415=0x010400F1, HIGGS_11010=1101000, WEAPON=0x29,
        IRON_SWORD=0x12eb7, IRON_DAGGER=0x1397e };
 static Byte *image;
 static void *ptr(const void *base, size_t off) {

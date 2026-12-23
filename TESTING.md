@@ -1,78 +1,80 @@
-# Skyrim VR Physics Overhaul v0.1.0-alpha.1
+# Skyrim VR Physics Overhaul v0.1.0-alpha.2
 
-Experimental Windows SKSEVR plugin. No headset or live game test yet.
-Use only a disposable character in a copied MO2 profile. Do not save.
-The physical preset drops a real item. If a grab fails it can fall through
-the world or be lost. Quit without saving and return to the untouched save.
+Experimental Windows SKSEVR plugin. No live game or headset test yet.
+Use a copied MO2 profile and a disposable save with a backup. Do not save
+the test session. Skip alpha.1 because it rejected the VR runtime.
 
-## First launch
+## Recommended test with your combat mods
 
-1. Exit Skyrim. In MO2, copy your usual profile, give the copy a clear test
-   name, enable profile-specific saves and start a disposable character.
-   Keep your original saves backed up. Leave your main profile untouched.
-2. Keep SKSEVR, HIGGS 1.10.10, VRIK, PLANCK, SkyUI, VR Tools, VR Address
-   Library, Spell Wheel VR, Skyrim VR ESL Support and their requirements.
-   Leave your archery and dismemberment setup alone.
-3. In the test profile only, uncheck these left-pane mods if present.
-   These are candidates for overlapping behavior, not proven conflicts.
-   - Weapon Throw VR
-   - Grab And Throw
-   - Swap Drop & Hold redux 3.0.1 and Swap Drop and Hold Add Spells
-   - TrueWieldVR
-   - Physical Collision VR
-   - Pseudo Physical Weapon Collision and Parry AE SE VR
-   - Immersive Weapon Penetration VR 1.8.0
-   Check MO2 for missing masters. If a change breaks a dependency,
-   restore that mod and its patches. Never launch with missing masters.
-   Don't delete shared files. Keep Instant Equip VR enabled initially.
-4. Launch through SKSEVR once without this plugin. Verify Spell Wheel can
-   equip a plain Iron Sword, then unequip it. Check HIGGS can grab and
-   release a loose object. Exit Skyrim. Use this as the baseline.
-5. Click MO2's Install a new mod from archive, pick the ZIP, select
-   Monitor only and enable the mod in the left pane. No ESP is expected.
-6. Load a disposable save in an open, level interior. Have both hands
-   empty. Wait five seconds. Use Spell Wheel to equip exactly one plain,
-   unmodified Iron Sword or Iron Dagger in your right hand. Avoid stolen,
-   named, poisoned, quest, enchanted or upgraded items. Don't dual wield.
-   If necessary, on a disposable character with none, the console command
-   player.additem 00012EB7 1 adds one Iron Sword.
-7. Exit. Press Win+R, enter %TEMP% and open SVRPhysics-alpha1.log.
-   Check the last session for HIGGS connected, Session started and
-   "Monitor: eligible item". If absent, stop here. Send that log and
-   Documents/My Games/Skyrim VR/SKSE/sksevr.log for diagnosis.
+1. Exit Skyrim completely. Copy your usual MO2 profile and select the copy.
+   Keep SKSEVR 2.0.12, HIGGS 1.10.10, PLANCK 0.8.3, VRIK, Spell Wheel,
+   Open Animation Replacer (OAR) and your animation packs enabled. Keep
+   Immersive Weapon Penetration VR, TrueWieldVR, and Pseudo Physical Weapon
+   Collision and Parry enabled. Leave archery and dismemberment alone.
+   Restore these if you followed the isolated alpha.1 instructions.
+2. Without SVRPhysics, check that the usual Spell Wheel sword equip, stab,
+   release while lodged, retrieval and enemy parry work in this profile.
+   Check an actual incoming swing with and without intercepting it. Note
+   whether you took damage. Use the same opponent and OAR setup each time.
+3. Exit. In MO2 remove the previous SVRPhysics test install. Install the new
+   ZIP from archive and select "Equipped combat + loose blade boost".
+   Enable it in the left pane. There is no ESP. Do not run Pandora or Nemesis
+   for this DLL. Do not change other mods' INIs or MCM settings.
+4. Start through SKSEVR. Load the same test save. Repeat step 2. Have one
+   plain sword only. Check for duplicate weapons, a second damage event,
+   a missing weapon, or a hand that stays locked. Stop if any occurs.
+   Repeat a parry with a different OAR attack animation if available.
+5. In a clear area, separately try a loose, never-equipped dagger picked
+   up with HIGGS. Throw at an empty patch of floor. Compare with "Equipped
+   combat - log only" using the same movement. The boost is for loose
+   objects. This test does not give loose daggers the equipped combat mods'
+   penetration or parry support.
+6. Exit. Press Win+R and enter %TEMP%. Open SVRPhysics-alpha2.log. Look
+   for "HIGGS 1.10.10 connected", "Equipped combat session started" and a
+   blade slot message. A slot change during release may be normal. The log
+   does not identify an actual stab or a successful parry. Compare the
+   visible behavior before and after. Send the last session and sksevr.log
+   with private paths redacted if help is needed.
 
-## Physical test
+If releases or throws misbehave, compare the log-only preset first. For
+further isolation, disable Weapon Throw VR, then Swap Drop & Hold redux
+and its add-on one group at a time in the copied profile. Restore any mod
+whose removal breaks a dependency. Never launch with missing masters.
 
-Only after the monitor passes, reinstall the ZIP in the test profile,
-choose the physical preset matching Skyrim's left-handed mode and replace
-the old test install. Keep only one copy enabled. Repeat step 6. The first
-eligible equip from ANY source can trigger the test, including a holster.
-It should leave inventory and move to the hand. Keep the HIGGS grip held
-as the wheel closes. If the item falls, look at the floor. Do not repeat
-the equip or save. If held, move slowly against a wall and release over
-a clear floor. Check that exactly one sword remains and report its grip
-orientation. The log should say "HIGGS confirmed the same physical reference."
-There is one drop attempt per game load. No automatic inventory return.
-Quit without saving. Compare the monitor and physical logs.
+## Isolated physical experiment only
 
-The two throw-only presets work on loose HIGGS objects without removing
-anything from inventory. Throw toward a clear, empty area. The physical
-presets also enable the blade boost. For custom settings use MO2's INI
-editor for SKSE/Plugins/SVRPhysics.ini in this mod and restart the game.
-ThrowMode 0 preserves HIGGS defaults, 1 covers swords, daggers, one-handed
-axes and greatswords, 2 covers items except bows and crossbows. Mixed
-eligible and excluded objects in opposite hands suppress the boost.
-ThrowPercent 250 sets HIGGS's factor to 2.5 above its velocity threshold.
-This does not guarantee a particular flight distance or combat damage.
+This is a separate inventory test. Do not use it to test parries or
+penetration. Disable the following in a separate copied MO2 profile only.
 
-## Remove, update, or report
+- Weapon Throw VR
+- Swap Drop & Hold redux and Swap Drop and Hold Add Spells
+- TrueWieldVR
+- Physical Collision VR
+- Pseudo Physical Weapon Collision and Parry AE SE VR
+- Immersive Weapon Penetration VR
 
-Exit the game completely. Disable or remove this mod in MO2. To update,
-install the new uniquely named ZIP and enable only the new version.
-No additional dependencies are installed. Restore the original profile
-or re-enable test exclusions individually. Do not uninstall shared FUS
-dependencies. The temporary diagnostic log can be deleted after exit.
-Removing the DLL cannot undo a drop written into a save.
-Report which preset ran, the selected hand, headset/controllers, grip
-behavior, and whether the sword remained equipped, appeared on the floor
-or moved to the hand. Include both logs, with any private paths redacted.
+Keep OAR, PLANCK, VRIK, Spell Wheel and HIGGS enabled. Start with the
+isolated monitor preset, both hands empty. Wait five seconds after
+loading. Equip one plain Iron Sword or Iron Dagger using Spell Wheel.
+Avoid stolen, enchanted, named, modified or quest items. Exit and check
+the log for "Monitor: eligible item". If the handoff was blocked, look
+at the module names. Do not bypass the guard.
+
+Only after monitor success, replace the test installation with the isolated
+physical preset matching Skyrim's left-handed setting. Repeat the equip
+while keeping the grip held. Any equip source can trigger the one drop
+attempt per load. Check for "HIGGS confirmed the same physical reference".
+The item can fall on the floor or be lost. Quit without saving.
+
+## Settings and removal
+
+In this mod's SKSE/Plugins/SVRPhysics.ini, ThrowMode 0 preserves HIGGS,
+1 boosts swords, daggers, one-handed axes and greatswords, and 2 covers
+items except bows and crossbows. ThrowPercent 250 sets the HIGGS velocity
+factor to 2.5 over its threshold. Restart after changing presets or INIs.
+Both hands retain normal velocity if one is excluded or protected.
+
+Exit Skyrim before removal. Disable or remove SVRPhysics in MO2. Restore
+the original profile. No third-party dependencies are bundled. Do not
+remove shared FUS mods. The temporary diagnostic log can be deleted.
+Removing a DLL cannot undo a drop written into a save.
