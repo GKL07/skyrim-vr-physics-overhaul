@@ -128,24 +128,24 @@ static bool thrust(Pose weapon,Point travel,Hit *e,int kind,Point *direction,flo
     Point axis=mul(ray,1/length);
     Point local=rotate(transpose(weapon.axes),axis);
     // Stock meshes point down a major local axis. Reject glancing hits.
-    if (!(fmaxf(fabsf(local.y),fabsf(local.z))>0.85f &&
+    if (!(fmaxf(fabsf(local.x),fmaxf(fabsf(local.y),fabsf(local.z)))>0.80f &&
           dot(e->velocity,axis)>0.78f*speed && dot(travel,axis)>0.45f &&
           norm2(travel)<3600)) return false;
     *direction=axis;
-    *depth=fminf(length*0.4f,fminf(kind==2 ? 6.f : 12.f,3.f+speed*0.028f));
+    *depth=fminf(length*0.55f,fminf(kind==2 ? 11.f : 22.f,10.f+speed*0.04f));
     return true;
 }
 
-// Cuts may pass a fatal hit to DF but must never advance the grip.
+// PLANCK supplies velocity at the contact. A wrist cut can have a stationary hilt.
 static bool cutContact(Pose blade,Point travel,Hit *e,int kind) {
     if (!validPose(blade)) return false;
     Point ray=sub(e->pos,blade.pos);
     float length=sqrtf(norm2(ray)),speed=sqrtf(norm2(e->velocity));
     float limit=(kind==2 ? 42 : kind==1 ? 88 : 130)*blade.scale;
     if (!(length>6 && length<limit && speed>100 && speed<3000 &&
-          norm2(travel)>0.2f && norm2(travel)<3600 && dot(travel,e->velocity)>0)) return false;
+          norm2(travel)<3600)) return false;
     Point axis=mul(ray,1/length);
     Point local=rotate(transpose(blade.axes),axis);
-    return fmaxf(fabsf(local.y),fabsf(local.z))>0.85f &&
+    return fmaxf(fabsf(local.x),fmaxf(fabsf(local.y),fabsf(local.z)))>0.80f &&
            fabsf(dot(axis,e->velocity))<0.65f*speed;
 }

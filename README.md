@@ -1,6 +1,20 @@
 # Skyrim VR Physics Overhaul
 
-## Alpha 7 · Blade contact, lighter grips and performance
+## Alpha 8 · Penetration and slicing test
+
+[Download the Alpha 8 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.8.zip?raw=true)
+· [Install and test](ALPHA8.md) · [Developer notes](HANDOFF.md)
+
+**Experimental. Use a disposable save and quit without saving.**
+Replace earlier SVRPhysics versions. Test a plain iron sword against a
+hostile unarmored torso. Alpha 8 checks how far the blade advances
+relative to the struck bone, tracks re-grabbed swords and tests moving
+edge contact. The experimental damage fallback is enabled. Check for
+double hits. Headset verification is pending.
+
+Build with `make wheel`. The following sections describe older builds.
+
+## Historical Alpha 7 · Blade contact, lighter grips and performance
 
 [Download the Alpha 7 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.7.zip?raw=true)
 · [Test and log checklist](ALPHA7.md) · [Developer notes](HANDOFF.md)
@@ -11,8 +25,6 @@ a thrust from its tip without a PLANCK hit event. Up to four released
 blades can stay lodged in the loaded cell without a countdown. F8
 frees them. This build also tunes grip response, budgets actor checks
 and records performance counters. In-game verification is pending.
-
-Build with `make wheel`. The following sections describe older builds.
 
 ## Historical Alpha 6 · Enchantments and spell infusions
 

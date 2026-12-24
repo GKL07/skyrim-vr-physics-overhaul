@@ -21,6 +21,7 @@ static uint64_t microseconds(void) {
 typedef struct {
     uint64_t start,prev,update,work,maxWork,guard,maxGuard,interval,maxInterval;
     U32 frames,gaps,guards,actors,grips,drawn,events,live,matched;
+    U32 regrabs,edgeTests,slices,drives,stalled,weaponHits,suppressed;
     U32 blades,segments,probes,objects,bipeds,protected,entries,releases;
 } Metrics;
 static Metrics stats;
@@ -41,6 +42,13 @@ static void summary(void) {
         stats.events,stats.live,stats.matched,stats.blades,stats.segments,stats.probes,
         stats.objects,stats.bipeds,stats.protected,stats.entries,stats.releases);
     note(line);
+    if (stats.grips || stats.regrabs || stats.drives || stats.weaponHits) {
+        snprintf(line,sizeof line,
+            "Blade pickups=%u edgeTests=%u slices=%u drives=%u noDepth=%u weaponHits=%u fallbackSkipped=%u",
+            stats.regrabs,stats.edgeTests,stats.slices,stats.drives,stats.stalled,
+            stats.weaponHits,stats.suppressed);
+        note(line);
+    }
     stats=(Metrics){0};
 }
 static void measured(uint64_t elapsed,uint64_t *sum,uint64_t *peak) {

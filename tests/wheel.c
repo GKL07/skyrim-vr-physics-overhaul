@@ -10,6 +10,16 @@ static int count=1,drops,grabs,cuts,signals;
 static Byte processes[96],otherProcess[256],enemySword[256],damage[144];
 static U32 handles[]={99};
 static bool removed;
+static bool enemyBlocks,hostile=true;
+static int weaponStrikes;
+static bool guarding(void *a) { assert(a==enemy);return enemyBlocks; }
+static bool damageAllowed(void *p,void *a) { assert(p==actor && a==enemy);return hostile; }
+static bool deliverHit(void *p,void *a,void *form,bool offhand,Point pos,Point dir) {
+    assert(p==actor && a==enemy && form==sword && !offhand);
+    assert(norm2(pos)<10000 && fabsf(norm2(dir)-1.f)<0.001f);
+    weaponStrikes++;
+    return true;
+}
 static Byte magic[160],spell[40],otherSpell[40],baseEffect[40],effectInfo[40],
     mod[400],patch[400],files[16],owners[16];
 static bool hasEffect;
@@ -51,13 +61,14 @@ static bool writeSetting(Higgs *x,const char *key,double value) {
 }
 static void last(Higgs *x,Frame f) { (void)x;post=f; }
 static int casts;
+static float fraction=0.85f;
 static void *picked;
 static void pickWorld(void *tes,Pick *pick) {
     assert(tes==module && pick->filter==6 && pick->fraction==1.0f);
-    assert(pick->to[1]>pick->from[1] && pick->ray[1]>0);
+    assert(pick->ray[0]!=0 || pick->ray[1]!=0 || pick->ray[2]!=0);
     casts++;
     pick->collidable=picked;
-    if (picked) pick->fraction=0.85f;
+    if (picked) pick->fraction=fraction;
 }
 static void *hitNode(void *col) { assert(col==bBody+0x20);return bone; }
 static void *hitRef(void *col) { assert(col==bBody+0x20);return enemy; }
@@ -167,8 +178,8 @@ static void hit(Hit *e) { assert(!sink.methods->event(listener,e,NULL)); }
 static void stab(Hit *e) {
     pose(bladeNode,0);frames(3);pose(bladeNode,3);frames(1);
     hit(e);assert(wound.phase==CONTACT);
-    frames(1);assert(wound.phase==INSERTED && grip.pos.y>3);
-    pose(bladeNode,3+grip.pos.y);frames(1);
+    frames(1);assert(wound.phase==DRIVING && grip.pos.y>3);
+    pose(bladeNode,3+grip.pos.y);frames(1);assert(wound.phase==INSERTED);
 }
 static void testMagic(void) {
     // A fully charged base enchantment can have an otherwise plain list.
@@ -233,7 +244,8 @@ static void testMagic(void) {
 }
 static void tipStart(void) {
     clockMs+=200;
-    pose(bladeNode,0);frames(3);pose(bladeNode,3);frames(1);
+    void *contact=picked;picked=NULL;
+    pose(bladeNode,0);frames(3);picked=contact;pose(bladeNode,3);frames(1);
 }
 static void testTip(Hit *e) {
     assert(holdMs==0 && tipCheck && lodging);
@@ -257,16 +269,31 @@ static void testTip(Hit *e) {
     num(armor,0x1bc,0);
     hands[0].nextProbe=0;hands[0].travel=(Point){4,0,0};
     int prior=casts;checkTip(actor,false);assert(prior==casts && wound.phase==CLEAR);
-    tipStart();assert(wound.phase==CONTACT && wound.probe);
+    tipStart();assert(wound.phase==DRIVING && wound.probe);
     event=e;e->flags|=8;hit(e);frames(1);assert(wound.phase==CLEAR);e->flags&=~8;
-    tipStart();assert(wound.phase==CONTACT);frames(1);
-    assert(wound.phase==INSERTED && grip.pos.y>7 && number(rigid,0x4c)==15);
-    pose(bladeNode,3+grip.pos.y);frames(1);
+    U32 priorDepth=stats.entries;
+    tipStart();assert(wound.phase==DRIVING);frames(26);
+    assert(wound.phase==CLEAR && stats.entries==priorDepth && stats.stalled && number(rigid,0x4c)==5);
+    // Predictive contact 3.59 units ahead. Moving the sword and target
+    // together, then advancing just to the surface, cannot count as entry.
+    clockMs+=600;fraction=0.99f;tipStart();picked=NULL;fraction=0.85f;
+    assert(wound.phase==DRIVING && !strike.actor);
+    pose(bladeNode,7);pose(bone,34);frames(1);
+    assert(wound.phase==DRIVING && !strike.actor);
+    pose(bladeNode,10.5f);frames(1);
+    assert(wound.phase==DRIVING && !strike.actor && wound.peak<0.1f);
+    pose(bladeNode,17);frames(1);
+    assert(wound.phase==INSERTED && strike.actor && wound.peak>6 && wound.peak<7);
+    send(4);pose(bone,30);assert(!strike.actor && samePose(grip,identity));
+    picked=bBody+0x20;
+    tipStart();assert(wound.phase==DRIVING);frames(1);
+    assert(wound.phase==DRIVING && grip.pos.y>7 && number(rigid,0x4c)==15);
+    pose(bladeNode,3+grip.pos.y);frames(1);assert(wound.phase==INSERTED);
     clockMs+=15000;frames(1);assert(wound.phase==INSERTED);
     pose(bladeNode,-5);frames(1);
     assert(wound.phase==CLEAR && samePose(grip,identity) && number(rigid,0x4c)==5);
-    tipStart();frames(1);assert(wound.phase==INSERTED);
-    pose(bladeNode,3+grip.pos.y);frames(1);
+    tipStart();frames(1);assert(wound.phase==DRIVING);
+    pose(bladeNode,3+grip.pos.y);frames(1);assert(wound.phase==INSERTED);
     picked=NULL;
     puts("PASS: blade tip sweep without PLANCK, obstruction, armor, lateral motion, block and extraction");
 }
@@ -297,6 +324,42 @@ static void testCleanup(void) {
         verifyClean();
     }
     puts("PASS: independent lodges, save, cell change, detached bone and physics restoration");
+}
+static void edgeStroke(void) {
+    clockMs+=650;
+    picked=NULL;
+    pose(bladeNode,0);Point center={0,23,0};memcpy(bladeNode+0xe4,&center,12);
+    frames(4);
+    // A rotating sword with a stationary hilt.
+    center.x=6;center.y=22;memcpy(bladeNode+0xe4,&center,12);
+    picked=bBody+0x20;
+    frames(1);picked=NULL;
+}
+static void testEdge(Hit *e) {
+    assert(weaponHits && looseTracking && slicing && !hands[0].ref);
+    put(sword,0x90,spell);heldRef[0]=ref;frames(3);assert(!hands[0].ref);
+    put(sword,0x90,NULL);
+    bits[19]=8;put(ref,0x78,bits);frames(2);assert(!hands[0].ref);
+    bits[19]=0;put(ref,0x78,NULL);frames(4);assert(hands[0].ref==ref);
+    assert(drops==1 && grabs==1);
+    num(actor,0xc4,3<<5);
+    enemyBlocks=true;edgeStroke();assert(wound.phase==CLEAR);
+    enemyBlocks=false;num(armor,0x1bc,1);edgeStroke();assert(wound.phase==CLEAR);
+    num(armor,0x1bc,0);
+    edgeStroke();assert(wound.phase==SLICING && strike.actor && number(rigid,0x4c)==15);
+    frames(8);assert(weaponStrikes==1 && !strike.actor);
+    frames(6);assert(wound.phase==CLEAR && number(rigid,0x4c)==5);
+    edgeStroke();assert(strike.actor);event=e;hit(e);frames(15);
+    assert(weaponStrikes==1 && !strike.actor); // live event consumes the hit
+    edgeStroke();assert(strike.actor);hostile=false;frames(15);
+    assert(weaponStrikes==1);hostile=true;
+    edgeStroke();assert(strike.actor);send(4);frames(15);assert(weaponStrikes==1);
+    edgeStroke();assert(strike.actor);clockMs+=90;pre();post();
+    assert(strike.queued);send(4);flush();assert(!strike.queued && weaponStrikes==1);
+    edgeStroke();dropCb(false,ref);heldRef[0]=NULL;frames(15);
+    assert(weaponStrikes==1 && number(rigid,0x4c)==5);
+    verifyClean();
+    puts("PASS: loose-grip recovery, wrist cut, blocked and armored edge, single hit, save and release cancellation");
 }
 static void testTuning(void) {
     assert(lightGrip && post);
@@ -345,7 +408,9 @@ int main(void) {
     Hit e={.target=enemy,.source=actor,.flags=0x59914000,.pos={0,30,0},.velocity={0,160,0},.bone=bone};
     pose(bladeNode,2);frames(1);hit(&e);assert(wound.phase==CLEAR);
     event=&e;e.flags|=8;hit(&e);assert(wound.phase==CLEAR);e.flags&=~8;
-    e.velocity=(Point){160,0,0};hit(&e);assert(wound.phase==CLEAR);e.velocity=(Point){0,160,0};
+    e.velocity=(Point){160,0,0};hit(&e);assert(wound.phase==CONTACT);
+    frames(1);assert(wound.phase==SLICING && number(rigid,0x4c)==15 && samePose(grip,identity));
+    frames(12);assert(wound.phase==CLEAR && number(rigid,0x4c)==5);e.velocity=(Point){0,160,0};
     e.left=true;hit(&e);assert(wound.phase==CLEAR);e.left=false;
     num(armor,0x1bc,1);hit(&e);assert(wound.phase==CLEAR);
     num(armor,0x1b8,8); // heavy gloves do not cover a torso hit
@@ -355,7 +420,7 @@ int main(void) {
     killed=true;removed=true;stab(&e);assert(cuts==0);send(4);
     removed=false;stab(&e);assert(cuts==1);send(4);
     e.velocity=(Point){145,0,0};hands[0].travel=(Point){2,0,0};
-    hit(&e);flush();assert(wound.phase==CLEAR && cuts==2);
+    hit(&e);flush();assert(wound.phase==CONTACT && wound.slice && cuts==2);send(4);
     hit(&e);send(4);flush();assert(cuts==2 && !cut.actor);
     e.velocity=(Point){0,160,0};e.data=NULL;killed=false;
     testTip(&e);dropCb(false,ref);heldRef[0]=NULL;frames(1);
@@ -366,6 +431,7 @@ int main(void) {
     pressed=true;frames(1);pressed=false;frames(1);verifyClean();
     assert(enabled);
     testCleanup();
+    testEdge(&e);
     grip=identity;holdMs=12000;
     miss=true;equip(sword,180);assert(drops==2 && grabs==2 && !transfer.handle);verifyClean();
     miss=false;bits[2]=0x80;put(process,0xf0,sword);frames(15);

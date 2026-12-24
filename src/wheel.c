@@ -1,4 +1,4 @@
-// Alpha 7. An eligible equip becomes a real dropped reference. No duplicate
+// Alpha 8. An eligible equip becomes a real dropped reference. No duplicate
 // model, permanent collision hook, inventory return or permanent settings.
 #include "vr.h"
 #include "strike.h"
@@ -6,7 +6,7 @@
 #ifdef HOST_TEST
 #include "wheel_host.h"
 #else
-#define SVR_LOG_FILE L"SVRPhysics-alpha7.log"
+#define SVR_LOG_FILE L"SVRPhysics-alpha8.log"
 #include "platform.h"
 #define MODULE ((Byte*)GetModuleHandleW(NULL))
 #define COUNT ((ItemCount)(image+0x1f7ed0))
@@ -28,6 +28,15 @@ static bool motion(void *node,unsigned type) {
 static void layer(void *node,unsigned value) {
     typedef void (*Layer)(void*,unsigned);
     ((Layer)(image+0xe03350))(node,value);
+    // Rebuild existing contact pairs as HIGGS and PLANCK do when changing
+    // filter info. The layer field alone does not verify a pair was removed.
+    void *collision=ptr(node,0x40);
+    void *wrapper=collision ? ptr(collision,0x20) : NULL;
+    Byte *rigid=wrapper ? ptr(wrapper,0x10) : NULL;
+    if (rigid && ptr(rigid,0x10)) {
+        typedef void (*Refresh)(void*);
+        ((Refresh)(image+0xdf88d0))(wrapper);
+    }
 }
 static void place(void *ref,Pose p) {
     typedef void (*Move)(void*,const Point*);
@@ -112,6 +121,9 @@ static struct { U32 handle,target,frames; bool hand; void *ref; } transfer;
 typedef struct {
     void *ref,*node;
     Point previous,older,travel;
+    Point oldBase,oldTip;
+    uint64_t oldTime;
+    bool haveEdge;
     unsigned samples;
     bool dropped;
     uint64_t nextProbe;
@@ -119,13 +131,16 @@ typedef struct {
 static Blade hands[2];
 #include "combat.h"
 
-typedef enum { CLEAR, CONTACT, INSERTED, LODGED } Phase;
+typedef enum { CLEAR, CONTACT, DRIVING, INSERTED, SLICING, LODGED } Phase;
 typedef struct {
     Phase phase;
     bool hand;
     void *target,*bone,*ref,*node,*cell;
     Pose grip, shifted, offset;
-    Point entry,axis,localAxis;
+    Point entry,axis,localAxis,surface,impact,direction;
+    float tipDistance,peak;
+    U32 mask;
+    bool slice;
     float depth;
     unsigned oldMode,oldLayer;
     bool probe,muted,rejected;
@@ -134,6 +149,9 @@ typedef struct {
 } Wound;
 enum { MAX_LODGED=4 };
 static Wound wound,lodged[MAX_LODGED];
+static bool slicing,looseTracking;
+static bool empty(void *f) { return !f || weaponKind(f)==0; }
+#include "damage.h"
 #include "tip.h"
 static bool samePose(Pose a,Pose b) {
     if (!(norm2(sub(a.pos,b.pos))<0.001f && fabsf(a.scale-b.scale)<0.001f)) return false;
@@ -147,6 +165,13 @@ static void unmute(Wound *w) {
         layer(w->node,w->oldLayer);
     w->muted=false;
 }
+static void reportDrive(Wound *w) {
+    if (!telemetry) return;
+    char msg[144];
+    snprintf(msg,sizeof msg,"Thrust source=%s requested=%.1f peakDepth=%.1f advanced=%u",
+             w->probe ? "tip" : "PLANCK",w->depth,w->peak,(unsigned)(w->phase==INSERTED));
+    note(msg);
+}
 static void releaseWound(Wound *w) {
     if (w->phase==CLEAR) return;
     unmute(w);
@@ -154,12 +179,14 @@ static void releaseWound(Wound *w) {
         if (root(w->ref)==w->node && body(w->node) && body(w->node)[0x160]==4 &&
             !motion(w->node,w->oldMode)) note("Motion restore failed. Exit without saving.");
         note("Released lodged blade.");
-    } else if (w->phase==INSERTED && h->api->held(h,w->hand)==w->ref) {
+    } else if ((w->phase==DRIVING || w->phase==INSERTED) && h->api->held(h,w->hand)==w->ref) {
         Pose now;
         h->api->getGrip(h,&now,w->hand);
         if (samePose(now,w->shifted)) h->api->setGrip(h,w->hand,&w->grip);
     }
-    if (hands[w->hand].ref==w->ref) hands[w->hand].nextProbe=millis()+180;
+    if (w->phase==DRIVING || w->phase==INSERTED) reportDrive(w);
+    if (w->phase==DRIVING && !w->rejected) stats.stalled++;
+    if (hands[w->hand].ref==w->ref) hands[w->hand].nextProbe=millis()+140;
     freeNode(w->bone);
     freeNode(w->node);
     release(w->target);
@@ -186,10 +213,27 @@ static void dropped(bool left,void *ref) {
 }
 static void sample(void *p,bool hand) {
     Blade *b=&hands[hand];
-    if (!b->ref) return;
-    if (h->api->held(h,hand)!=b->ref || root(b->ref)!=b->node || b->dropped) {
+    if (!b->ref && (!looseTracking || transfer.handle)) return;
+    Byte *held=h->api->held(h,hand);
+    if (b->ref && (held!=b->ref || root(b->ref)!=b->node || b->dropped)) {
         forget(b);
         return;
+    }
+    if (!b->ref) {
+        // A drop ends an Alpha 7 grip permanently. Reacquire the real
+        // current HIGGS reference without a second inventory operation.
+        if (!held || held[0x1a]!=0x3d || !id(held) || !root(held) ||
+            ptr(held,0x60)!=ptr(p,0x60) || h->api->twoHands(h) ||
+            !empty(equipped(p,hand^swap)) || h->api->held(h,!hand)==held) return;
+        Byte *form=ptr(held,0x40);
+        int kind=weaponKind(form);
+        if ((kind!=1 && kind!=2 && kind!=5) || !eligible(form) || ptr(form,0x90) ||
+            enchantedInstance(ptr(held,0x78))) return;
+        for (int i=0;i<MAX_LODGED;i++) if (lodged[i].ref==held) return;
+        keepRef(held);keepNode(root(held));
+        *b=(Blade){.ref=held,.node=root(held)};
+        stats.regrabs++;
+        note("Tracking loose HIGGS blade.");
     }
     Point playerPos;
     memcpy(&playerPos,(Byte*)p+0x54,sizeof playerPos);
@@ -205,6 +249,8 @@ static int onHit(void *self,Hit *e,void *source) {
     // Check the live event pointer before reading any extended fields.
     if (!e || !playing || !enabled || !planck || (!hands[0].ref && !hands[1].ref)) return 0;
     stats.events++;
+    if (e->source==player() && e->target && e->target!=e->source && !e->projectile)
+        rememberHit(e->target);
     if ((e->flags&0xffffff00)!=0x59914000 || planck->api->current(planck)!=e) return 0;
     stats.live++;
     if (!e->target || e->target[0x1a]!=0x3e ||
@@ -215,7 +261,7 @@ static int onHit(void *self,Hit *e,void *source) {
         h->api->held(h,!e->left)==b->ref ||
         root(b->ref)!=b->node || !belongs(e->bone,root(e->target))) return 0;
     stats.matched++;
-    bool pending=wound.phase==CONTACT && wound.probe && wound.ref==b->ref &&
+    bool pending=wound.phase!=CLEAR && wound.probe && wound.ref==b->ref &&
                  wound.target==e->target;
     if (e->flags&12) {
         b->nextProbe=millis()+180;
@@ -231,7 +277,8 @@ static int onHit(void *self,Hit *e,void *source) {
     int kind=weaponKind(ptr(b->ref,0x40));
     if (!validPose(bone) || (kind!=1 && kind!=2 && kind!=5)) return 0;
     bool stab=thrust(blade,b->travel,e,kind,&axis,&depth);
-    if (!pending && !stab && (!df || !cutContact(blade,b->travel,e,kind))) {
+    bool slash=!stab && cutContact(blade,b->travel,e,kind);
+    if (!pending && !stab && !slash) {
         note("PLANCK contact - blade direction, speed or reach outside limits.");
         return 0;
     }
@@ -247,8 +294,12 @@ static int onHit(void *self,Hit *e,void *source) {
         return 0;
     }
     scheduleCut(e,b->ref,cell,mask);
-    if (stab && penetrate && !pending)
-        acceptContact(b,e->left,e->target,e->bone,axis,depth,false);
+    if (!pending && ((stab && penetrate) || (slash && slicing))) {
+        Point ray=sub(e->pos,blade.pos);
+        if (slash) { axis=mul(ray,1.f/sqrtf(norm2(ray)));depth=0; }
+        acceptContact(b,e->left,e->target,e->bone,axis,depth,false,slash,
+                      e->pos,e->velocity,mask,0);
+    }
     return 0; // Continue normal damage dispatch. Never apply a second hit.
 }
 static void destroySink(void *self,unsigned flags) { (void)self; (void)flags; }
@@ -278,6 +329,7 @@ static bool lodge(Wound *w,Pose bone,Pose blade) {
         if (body(w->node) && body(w->node)[0x160]==4) motion(w->node,type);
         return false;
     }
+    reportDrive(w);
     w->phase=LODGED;
     w->deadline=holdMs ? millis()+holdMs : UINT64_MAX;
     w->muted=true;
@@ -306,50 +358,70 @@ static bool advanceWound(void *p,Wound *w) {
         if (!samePose(next,blade)) place(w->ref,next);
         return true;
     }
-    // A large turn can remove the point while the hilt stays still.
-    if (!(dot(rotate(blade.axes,w->localAxis),w->axis)>0.82f)) return false;
-    Point delta=sub(blade.pos,worldPoint(bone,w->entry));
-    float along=dot(delta,w->axis);
-    if (!(norm2(delta)<46*46 && along>-3.f && norm2(delta)-along*along<16*16)) return false;
     Blade *b=&hands[w->hand];
     if (b->ref!=w->ref || h->api->held(h,!w->hand)==w->ref || h->api->twoHands(h)) return false;
-    if (h->api->held(h,w->hand)!=w->ref) {
-        bool held=b->dropped && w->phase==INSERTED && dot(delta,w->axis)>1 &&
-                  lodge(w,bone,blade);
-        if (!held) note("Released without lodging. Check depth, release and motion type.");
-        return held;
-    }
+    bool held=h->api->held(h,w->hand)==w->ref;
+    if (w->phase==SLICING) return held && !b->dropped;
     if (w->phase==CONTACT) {
+        if (!held || b->dropped) return false;
+        Byte *rigid=body(w->node);
+        if (!rigid) return false;
+        w->oldLayer=number(rigid,0x4c)&127;
+        if (w->oldLayer!=4 && w->oldLayer!=5) return false;
+        w->muted=true;
+        layer(w->node,15);
+        if (!body(w->node) || (number(body(w->node),0x4c)&127)!=15) {
+            note("Contact cancelled: could not change blade collision.");
+            return false;
+        }
+        if (w->slice) {
+            w->phase=SLICING;
+            w->deadline=millis()+155;
+            stats.slices++;
+            queueDamage(w);
+            announce(w->probe ? "Slice - moving edge" : "Slice - PLANCK");
+            return true;
+        }
         h->api->getGrip(h,&w->grip,w->hand);
         if (!validPose(w->grip)) return false;
-        Point advance=mul(rotate(transpose(blade.axes),w->axis),w->depth*w->grip.scale/blade.scale);
+        Point advance=mul(w->localAxis,w->depth*w->grip.scale/blade.scale);
         w->shifted=w->grip;
         w->shifted.pos=add3(w->grip.pos,rotate(w->grip.axes,advance));
-        // Give the initial contact one update for PLANCK. Then let this
-        // loose blade pass the surface instead of pushing the body away.
-        Byte *rigid=body(w->node);
-        if (rigid) {
-            unsigned old=number(rigid,0x4c)&127;
-            if (old==4 || old==5) {
-                w->oldLayer=old;
-                w->muted=true;
-                layer(w->node,15);
-            }
-        }
         h->api->setGrip(h,w->hand,&w->shifted);
+        w->phase=DRIVING;
+        w->deadline=millis()+350;
+        stats.drives++;
+        return true;
+    }
+    Point axis=rotate(blade.axes,w->localAxis);
+    if (!(dot(axis,w->axis)>0.78f)) return false;
+    // Track the point on the blade that actually touched the surface,
+    // relative to the struck bone, rather than counting a motor request.
+    Point point=add3(blade.pos,mul(axis,w->tipDistance));
+    Point delta=sub(point,worldPoint(bone,w->surface));
+    float depth=dot(delta,w->axis);
+    if (!(depth>-10 && depth<62 && norm2(delta)-depth*depth<22*22)) return false;
+    w->peak=fmaxf(w->peak,depth);
+    if (w->phase==DRIVING && depth>=3.f &&
+        dot(sub(blade.pos,worldPoint(bone,w->entry)),w->axis)>1) {
         w->phase=INSERTED;
         w->deadline=UINT64_MAX;
         stats.entries++;
-        announce(w->probe ? "Thrust - blade tip contact" : "Thrust - PLANCK contact");
+        queueDamage(w);
+        announce(w->probe ? "Blade advanced - tip" : "Blade advanced - PLANCK");
     }
-    return true;
+    if (!held || b->dropped) {
+        bool stuck=!held && b->dropped && w->phase==INSERTED && depth>1 && lodge(w,bone,blade);
+        if (!stuck) note("Released without lodging. Check measured depth and motion.");
+        return stuck;
+    }
+    return w->phase==DRIVING || depth>0;
 }
 
 static void cancelTransfer(void) {
     release(transfer.ref);
     memset(&transfer,0,sizeof transfer);
 }
-static bool empty(void *f) { return !f || weaponKind(f)==0; }
 static void run(Task *t) {
     (void)t;
     if (!playing || !enabled || request.epoch!=epoch || transfer.handle) return;
@@ -471,6 +543,8 @@ static void observe(void *p) {
 }
 static void clean(void) {
     restoreTuning();
+    cancelDamage();
+    memset(recent,0,sizeof recent);
     summary();
     scanCursor=0;
     nextGuard=0;
@@ -493,15 +567,16 @@ static void update(void) {
     if (warmup) {
         observe(p);
         if (--warmup==0) {
-            announce(!enabled ? "SVR Physics 7 OFF - F8 to enable" :
-                     penetrate && (tipCheck || (planck && registered)) ? "SVR Physics 7 - equip a plain sword" :
-                     "SVR Physics 7 - handoff only, no penetration");
+            announce(!enabled ? "SVR Physics 8 OFF - F8 to enable" :
+                     penetrate && (tipCheck || (planck && registered)) ? "SVR Physics 8 - equip a plain sword" :
+                     "SVR Physics 8 - handoff only, no penetration");
             sendUI();
         }
         return;
     }
     bool key=switchDown();
     if (key && !down) {
+        cancelDamage();
         if (clearWound()) {
             announce("Blades freed");
         } else {
@@ -523,6 +598,8 @@ static void update(void) {
             if (((number(p,0xc4)>>5)&7)>=3) stats.drawn++;
             checkTip(p,false);checkTip(p,true);
         }
+        if (wound.phase==CONTACT && wound.probe && !advanceWound(p,&wound)) releaseWound(&wound);
+        processDamage();
         scheduleGuard();
         observe(p);
     }
@@ -557,7 +634,7 @@ static void message(Message *m) {
         h->api->before(h,before);
         h->api->after(h,after);
         h->api->onDrop(h,dropped);
-        if (penetrate || dismember) {
+        if (penetrate || dismember || slicing) {
             PlanckAPI *(*getPlanck)(U32)=NULL;
             bus->dispatch(plugin,0x92f38745,&getPlanck,sizeof getPlanck,"PLANCK");
             PlanckAPI *candidate=getPlanck ? getPlanck(1) : NULL;
@@ -596,11 +673,11 @@ static void message(Message *m) {
             note("Game loaded. Sampling equipment baseline.");
         }
     }
-    if (m->type==4) { cancelCut();clearWound(); }
+    if (m->type==4) { cancelDamage();cancelCut();clearWound(); }
 }
 EXPORT bool SKSEPlugin_Query(const Skse *skse,Info *info) {
     if (!info) return false;
-    *info=(Info){1,"SVRPhysics",7};
+    *info=(Info){1,"SVRPhysics",8};
     return skse && !skse->editor && skse->runtime==VR_1415;
 }
 EXPORT bool SKSEPlugin_Load(const Skse *skse) {
@@ -611,7 +688,7 @@ EXPORT bool SKSEPlugin_Load(const Skse *skse) {
     plugin=skse->handle();
     if (!image || !bus || !bus->listen || !bus->dispatch || !tasks || !tasks->add || plugin==UINT32_MAX) return false;
     paths();
-    note("=== SVRPhysics v0.1.0-alpha.7 ===");
+    note("=== SVRPhysics v0.1.0-alpha.8 ===");
     // Fail closed if the INI is missing. No inherited Alpha 2 options.
     enabled=option(L"PhysicalEquips",0)==1;
     show=option(L"ShowHUD",1)==1;
@@ -620,6 +697,9 @@ EXPORT bool SKSEPlugin_Load(const Skse *skse) {
     holdMs=option(L"LodgeSeconds",0);
     holdMs=holdMs<=3600 ? holdMs*1000 : 0;
     tipCheck=option(L"TipCheck",1)==1;
+    slicing=option(L"Slicing",1)==1;
+    looseTracking=option(L"TrackPickups",1)==1;
+    weaponHits=option(L"WeaponHits",0)==1;
     lightGrip=option(L"LightGrip",1)==1;
     telemetry=option(L"Diagnostics",1)==1;
     handed=option(L"LeftHandedMode",2);

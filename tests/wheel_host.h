@@ -13,7 +13,7 @@ static void paths(void) {}
 static void note(const char *line) { puts(line); }
 static void hud(const char *line) { (void)line; }
 static U32 option(const wchar_t *key,U32 fallback) {
-    if (*key=='P' || *key=='B' || *key=='D') return 1;
+    if (*key=='W' || *key=='P' || *key=='B' || *key=='D') return 1;
 
     return fallback;
 }

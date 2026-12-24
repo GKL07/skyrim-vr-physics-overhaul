@@ -1,5 +1,44 @@
 # Developer handoff
 
+## Alpha 8
+
+Use `make wheel` and [ALPHA8.md](ALPHA8.md). The Alpha 7 session
+recorded seven matching PLANCK events, 100 casts, four biped ray hits
+and five grip shifts. Alpha 7 incremented `inserted` when it requested
+a grip shift. It never measured entry and recorded zero lodges. A
+drop ended tracking even though HIGGS subsequently grabbed loose swords.
+
+- `src/wheel.c` can adopt a plain blade in an empty logical hand without
+  another inventory operation. Contact changes the blade layer and calls
+  bhkWorldObject_UpdateCollisionFilter (VR 0xDF88D0). HIGGS 001
+  SetGrabTransform updates the desired node in hand space and HIGGS
+  recalculates its constraint pivot. No actor transform is written.
+- `src/tip.h` predicts short forward motion and subtracts any remaining
+  gap when measuring depth. A drive has 350 ms to advance the contact
+  point by at least 3 game units and the hilt by more than 1 relative
+  to the struck bone. Only then does `inserted` increment. Check
+  `drives`, `noDepth` and the per-drive `peakDepth` on release or
+  extraction. Check visible depth independently in VR.
+- Transverse movement at 53% and 87% of the estimated blade segment
+  gets a closest-hit sweep when samples are within 100 ms. A matching
+  PLANCK slash also starts follow-through. The whole blade loses
+  collision for 155 ms during a slice. Test restoration near scenery.
+- `src/damage.h` waits 85 ms for normal events on probe-only hits and
+  remembers recent player melee hits for 550 ms per target. A game
+  task checks the held blade, combat stance, actor, bone and protection
+  again. A borrowed plain InventoryEntryData feeds HitData::Populate.
+  Reject invalid, blocked, bash or wrong-weapon results before GetHit.
+  `weaponHits` counts submissions. Check actual damage, delayed native
+  hits and whether PLANCK still treats loose blades as unarmed.
+- Runtime addresses follow PLANCK's RE/offsets.cpp for Skyrim VR 1.4.15.
+  HitData ctor, Populate, GetHit and dtor use 0x76D000, 0x76D400,
+  0x62F270 and 0x76D0F0 respectively. Host tests mock these calls.
+  Verify them in-game before claiming support. `WeaponHits=0` isolates
+  contact and grip behavior.
+- Host tests cover a stalled motor, moving target, predicted gap, release,
+  re-grab, wrist cut, save cancellation and duplicate hit suppression.
+  They cannot validate Havok, native ABI calls or headset performance.
+
 ## Alpha 7
 
 Use `make wheel` and [ALPHA7.md](ALPHA7.md). The Alpha 6 test log

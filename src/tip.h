@@ -34,64 +34,109 @@ static void *hitRef(void *col) {
 #endif
 
 static bool tipCheck;
-static void acceptContact(Blade *b,bool hand,void *target,void *bone,Point axis,float depth,bool probe) {
+static void acceptContact(Blade *b,bool hand,void *target,void *bone,Point axis,float depth,
+                          bool probe,bool slice,Point pos,Point velocity,U32 mask,float lead) {
+    if (wound.phase!=CLEAR || !validPose(world(bone)) || !validPose(world(b->node))) return;
+    float speed=sqrtf(norm2(velocity));
+    if (!(speed>0.01f && speed<10000) || !(norm2(pos)<1e14f)) return;
+    Pose blade=world(b->node);
+    float contact=dot(sub(pos,blade.pos),axis);
+    if (!(contact>4 && contact<170)) return;
     keepRef(b->ref);keepRef(target);keepNode(bone);keepNode(b->node);
     wound=(Wound){.phase=CONTACT,.hand=hand,.ref=b->ref,.node=b->node,
         .target=target,.bone=bone,.cell=ptr(b->ref,0x60),.axis=axis,.depth=depth,
-        .entry=localPoint(world(bone),world(b->node).pos),.deadline=millis()+250,
-        .localAxis=rotate(transpose(world(b->node).axes),axis),.probe=probe};
+        .entry=localPoint(world(bone),blade.pos),.deadline=millis()+250,
+        .localAxis=rotate(transpose(blade.axes),axis),.probe=probe,.slice=slice,
+        .surface=localPoint(world(bone),pos),.tipDistance=contact-lead,.mask=mask,
+        .impact=pos,.direction=mul(velocity,1.f/speed)};
 }
-static void checkTip(void *p,bool hand) {
-    Blade *b=&hands[hand];
-    if (!tipCheck || !penetrate || wound.phase!=CLEAR || !b->ref ||
-        b->samples<3 || b->dropped || millis()<b->nextProbe) return;
-    int kind=weaponKind(ptr(b->ref,0x40));
-    if (kind!=1 && kind!=2 && kind!=5) return;
-    stats.blades++;
-    Segment blade;
-    if (!guardSegment(b,&blade)) return;
-    stats.segments++;
-    Point delta=sub(blade.tip,blade.base);
-    float length=sqrtf(norm2(delta)),speed2=norm2(b->travel);
-    if (!(length>7 && speed2>0.36f && speed2<2304)) return;
-    Point axis=mul(delta,1/length);
-    float forward=dot(b->travel,axis);
-    // Require hilt motion down the actual long axis. Turning a stationary
-    // wrist, lateral cuts and motion opposite the point cannot insert.
-    if (!(forward>0.70f*sqrtf(speed2)) || h->api->twoHands(h) ||
-        h->api->held(h,!hand)==b->ref || ptr(p,0x60)!=ptr(b->ref,0x60)) return;
+
+// Return true on any obstruction. Only an eligible actor starts a response.
+static bool castBlade(void *p,Blade *b,bool hand,Point start,Point end,Point axis,
+                      Point velocity,float depth,bool slice,float lookAhead) {
     void *tes=ptr(image,0x2feb6f8);
     float scale;
     memcpy(&scale,image+0x15b78f4,4);
-    if (!tes || !(scale>0.001f && scale<0.1f)) return;
-    // Project a little beyond the mesh so a constrained tip that stopped
-    // at the surface can still register. Only count the distal blade.
-    Point start=add3(blade.tip,mul(axis,-fminf(length*0.55f,forward+12.f)));
-    Point end=add3(blade.tip,mul(axis,3.f));
+    if (!tes || !(scale>0.001f && scale<0.1f)) return false;
+    Point origin=start,path=sub(end,start);
+    if (!(norm2(path)>0.01f && norm2(path)<120*120)) return false;
     start=mul(start,scale);end=mul(end,scale);
     Point ray=sub(end,start);
     Pick pick={.from={start.x,start.y,start.z,0},.to={end.x,end.y,end.z,0},
         .filter=6,.ray={ray.x,ray.y,ray.z,0},.fraction=1.f,
         .extra=UINT32_MAX,.key=UINT32_MAX,.keys={UINT32_MAX}};
     stats.probes++;
+    if (slice) stats.edgeTests++;
     pickWorld(tes,&pick);
     void *col=pick.collidable;
-    if (!col || pick.failed[0] || !(pick.fraction>=0 && pick.fraction<1)) return;
+    if (!col || pick.failed[0] || !(pick.fraction>=0 && pick.fraction<1)) return false;
     stats.objects++;
     U32 filter=number(col,0x2c),layerId=filter&127;
-    if (layerId!=8 && layerId!=32 && layerId!=33) return;
+    if (layerId!=8 && layerId!=32 && layerId!=33) return true;
     Byte *target=hitRef(col);
     if (!target || target==p || target[0x1a]!=0x3e ||
-        ptr(target,0x60)!=ptr(p,0x60)) return;
+        ptr(target,0x60)!=ptr(p,0x60)) return true;
     void *bone=hitNode(col);
-    if (!bone || !belongs(bone,root(target)) || !validPose(world(bone))) return;
+    if (!bone || !belongs(bone,root(target)) || !validPose(world(bone))) return true;
     stats.bipeds++;
     U32 mask=coverage((filter>>8)&31);
-    if (!mask || heavy(target,mask)) {
+    if (!mask || heavy(target,mask) || (!dead(target) && guarding(target))) {
         stats.protected++;
         b->nextProbe=millis()+140;
-        return;
+        return true;
     }
-    float depth=fminf(kind==2 ? 8 : 16,6.f+forward*1.5f);
-    acceptContact(b,hand,target,bone,axis,depth,true);
+    Point pos=add3(origin,mul(path,pick.fraction));
+    // A predictive ray can reach the skin before the point has arrived.
+    // Subtract that gap from measured penetration even if the grip moves.
+    float lead=fmaxf(0,lookAhead-(1.f-pick.fraction)*dot(path,axis));
+    acceptContact(b,hand,target,bone,axis,depth,true,slice,pos,velocity,mask,slice ? 0 : lead);
+    return true;
+}
+static void checkTip(void *p,bool hand) {
+    Blade *b=&hands[hand];
+    if (!tipCheck || (!penetrate && !slicing) || !b->ref || b->samples<2 || b->dropped) return;
+    int kind=weaponKind(ptr(b->ref,0x40));
+    if (kind!=1 && kind!=2 && kind!=5) return;
+    stats.blades++;
+    Segment blade;
+    if (!guardSegment(b,&blade)) { b->haveEdge=false;return; }
+    stats.segments++;
+    Point playerPos;
+    memcpy(&playerPos,(Byte*)p+0x54,sizeof playerPos);
+    uint64_t now=millis(),dt=now-b->oldTime;
+    Segment prior={add3(b->oldBase,playerPos),add3(b->oldTip,playerPos)};
+    bool continuous=b->haveEdge && dt>0 && dt<=100;
+    b->oldBase=sub(blade.base,playerPos);b->oldTip=sub(blade.tip,playerPos);
+    b->oldTime=now;b->haveEdge=true;
+    if (b->samples<3 || wound.phase!=CLEAR || now<b->nextProbe ||
+        h->api->twoHands(h) || h->api->held(h,!hand)==b->ref ||
+        ptr(p,0x60)!=ptr(b->ref,0x60)) return;
+    Point delta=sub(blade.tip,blade.base);
+    float length=sqrtf(norm2(delta)),speed2=norm2(b->travel);
+    if (!(length>7 && speed2<64*64)) return;
+    Point axis=mul(delta,1/length);
+    float forward=dot(b->travel,axis);
+    // Cover the last tip position at lower frame rates. Reject movement
+    // back towards the hilt. Allow a short lead for the motor to respond.
+    if (penetrate && forward>0.6f && forward>0.61f*sqrtf(speed2)) {
+        float depth=fminf(kind==2 ? 11 : 22,11.f+forward*1.5f);
+        Point start=add3(blade.tip,mul(axis,-fminf(length*0.74f,forward+14.f)));
+        float lead=fminf(kind==2 ? 4.f : 8.f,2.f+forward*0.6f);
+        Point end=add3(blade.tip,mul(axis,lead));
+        if (castBlade(p,b,hand,start,end,axis,b->travel,depth,false,lead)) return;
+    }
+    if (!continuous || !slicing) return;
+    // Follow the middle and outer edge between updates. Only cast for a
+    // transverse stroke. A wrist pivot can move the edge with a still hilt.
+    for (int i=0;i<2;i++) {
+        float along=i==0 ? 0.87f : 0.53f;
+        Point old=add3(prior.base,mul(sub(prior.tip,prior.base),along));
+        Point point=add3(blade.base,mul(delta,along));
+        Point movement=sub(point,old);
+        float distance=sqrtf(norm2(movement));
+        if (!(distance>0.8f && distance<65 && distance*1000>dt*85.f &&
+              fabsf(dot(movement,axis))<0.70f*distance)) continue;
+        Point end=add3(point,mul(movement,2.f/distance));
+        if (castBlade(p,b,hand,old,end,axis,movement,0,true,0)) return;
+    }
 }
