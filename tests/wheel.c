@@ -1,6 +1,6 @@
 #define HOST_TEST
 #include "../src/wheel.c"
-static Byte actor[256],process[256],extra[24],changes[16],node[16],entry[24],
+static Byte actor[0x600],process[256],extra[24],changes[16],node[16],entry[24],
     lists[16],list[16],bits[24],sword[512],bow[512],ref[256],table[1024],
     loaded[128],bladeNode[256],weaponCollision[64],wrapper[32],rigid[512],
     enemy[256],enemy3d[128],skeleton[256],bone[256],boneCol[64],bWrap[32],bBody[512],
@@ -48,27 +48,28 @@ static void *heldRef[2];
 static Task *queue[8];
 static int queued;
 static Frame pre,post;
-static double settings[]={0.675,0.03,0.03,500.,9000.,200.,360.};
+static double settings[]={0.675,0.03,0.03,500.,9000.,200.,360.,0.01,0.01,0.5,2.,2.};
 static bool readSetting(Higgs *x,const char *key,double *out) {
     (void)x;
-    for (int i=0;i<7;i++) if (!strcmp(tuning[i].key,key)) { *out=settings[i];return true; }
+    for (unsigned i=0;i<sizeof settings/sizeof *settings;i++) if (!strcmp(tuning[i].key,key)) { *out=settings[i];return true; }
     return false;
 }
 static bool writeSetting(Higgs *x,const char *key,double value) {
     (void)x;
-    for (int i=0;i<7;i++) if (!strcmp(tuning[i].key,key)) { settings[i]=value;return true; }
+    for (unsigned i=0;i<sizeof settings/sizeof *settings;i++) if (!strcmp(tuning[i].key,key)) { settings[i]=value;return true; }
     return false;
 }
 static void last(Higgs *x,Frame f) { (void)x;post=f; }
 static int casts;
 static float fraction=0.85f;
-static void *picked;
+static void *picked,*nextPick;
 static void pickWorld(void *tes,Pick *pick) {
     assert(tes==module && pick->filter==6 && pick->fraction==1.0f);
     assert(pick->ray[0]!=0 || pick->ray[1]!=0 || pick->ray[2]!=0);
     casts++;
     pick->collidable=picked;
     if (picked) pick->fraction=fraction;
+    if (nextPick && picked) { picked=nextPick; nextPick=NULL; }
 }
 static void *hitNode(void *col) { assert(col==bBody+0x20);return bone; }
 static void *hitRef(void *col) { assert(col==bBody+0x20);return enemy; }
@@ -249,6 +250,7 @@ static void tipStart(void) {
 }
 static void testTip(Hit *e) {
     assert(holdMs==0 && tipCheck && lodging);
+    pose(bladeNode,0);
     float radius=33;
     num(bladeNode,0xf0,0);
     int16_t model[6]={-3,-65,-4,3,7,4};
@@ -256,13 +258,26 @@ static void testTip(Hit *e) {
     Segment seg;
     assert(guardSegment(&hands[0],&seg) && seg.tip.y<seg.base.y);
     memcpy(bladeNode+0xf0,&radius,4);
+    assert(guardSegment(&hands[0],&seg) && seg.tip.y>seg.base.y);
+    int16_t actual[6]={-3,-8,-4,3,51,4};
+    memcpy(sword+0x20,actual,sizeof actual);
+    assert(guardSegment(&hands[0],&seg) && fabsf(seg.tip.y-world(bladeNode).pos.y-51)<0.01f);
+    memset(sword+0x20,0,sizeof actual);
     put(module,0x2feb6f8,module);
     float scale=1.f/70;memcpy(module+0x15b78f4,&scale,4);
     pose(bladeNode,0);frames(3);pose(bladeNode,3);
     float locomotion=3;
     memcpy(actor+0x58,&locomotion,4);frames(1);
     assert(!casts);num(actor,0x58,0);
-    picked=rigid+0x20;tipStart();assert(casts && wound.phase==CLEAR);
+    picked=rigid+0x20;tipStart();assert(casts && wound.phase==CLEAR && stats.selfHits);
+    int countBefore=casts;
+    picked=rigid+0x20;nextPick=bBody+0x20;tipStart();
+    assert(casts==countBefore+2 && wound.phase==DRIVING);
+    send(4);assert(wound.phase==CLEAR);
+    countBefore=casts;
+    Byte obstacle[80]={0};num(obstacle,0x2c,5);
+    picked=obstacle;nextPick=bBody+0x20;tipStart();
+    assert(casts==countBefore+1 && wound.phase==CLEAR);
     picked=bBody+0x20;
     num(armor,0x1b8,4);num(armor,0x1bc,1);
     tipStart();assert(wound.phase==CLEAR && stats.protected);
@@ -272,7 +287,7 @@ static void testTip(Hit *e) {
     tipStart();assert(wound.phase==DRIVING && wound.probe);
     event=e;e->flags|=8;hit(e);frames(1);assert(wound.phase==CLEAR);e->flags&=~8;
     U32 priorDepth=stats.entries;
-    tipStart();assert(wound.phase==DRIVING);frames(26);
+    tipStart();assert(wound.phase==DRIVING);frames(31);
     assert(wound.phase==CLEAR && stats.entries==priorDepth && stats.stalled && number(rigid,0x4c)==5);
     // Predictive contact 3.59 units ahead. Moving the sword and target
     // together, then advancing just to the surface, cannot count as entry.
@@ -282,6 +297,9 @@ static void testTip(Hit *e) {
     assert(wound.phase==DRIVING && !strike.actor);
     pose(bladeNode,10.5f);frames(1);
     assert(wound.phase==DRIVING && !strike.actor && wound.peak<0.1f);
+    Pose graze=identity;graze.pos=(Point){11,17,0};
+    memcpy(bladeNode+0x7c,&graze,sizeof graze);frames(1);
+    assert(wound.phase==DRIVING && !strike.actor);
     pose(bladeNode,17);frames(1);
     assert(wound.phase==INSERTED && strike.actor && wound.peak>6 && wound.peak<7);
     send(4);pose(bone,30);assert(!strike.actor && samePose(grip,identity));
@@ -361,10 +379,54 @@ static void testEdge(Hit *e) {
     verifyClean();
     puts("PASS: loose-grip recovery, wrist cut, blocked and armored edge, single hit, save and release cancellation");
 }
+static void testGuide(Hit *eventHit) {
+    assert(guideBlade && samePose(grip,identity));
+    Byte rawHand[256]={0};
+    put(actor,0x3f0+53*8,rawHand);pose(rawHand,3);
+    stab(eventHit);
+    assert(wound.guided && stats.guided && cut.actor==enemy);
+    float initial=grip.pos.y;
+    // The target moves sideways and the hand stays put. The motor target
+    // should follow it while maintaining depth.
+    Pose moved=world(bone);moved.pos.x=6;
+    memcpy(bone+0x7c,&moved,sizeof moved);frames(1);
+    assert(wound.phase==INSERTED && fabsf(grip.pos.x-6)<0.01f);
+    // Pushing changes world depth while the hilt stays in the grip.
+    pose(rawHand,6);frames(1);
+    assert(fabsf(grip.pos.y-initial)<0.01f);
+    pose(rawHand,-9);frames(1);
+    assert(wound.phase==CLEAR && samePose(grip,identity) && number(rigid,0x4c)==5);
+    pose(bone,30);pose(rawHand,3);
+    stab(eventHit);grip.pos.x=8;frames(1);
+    assert(wound.phase==CLEAR && grip.pos.x==8); // respect another grip owner
+    grip=identity;
+    stab(eventHit);pose(rawHand,90);frames(1);
+    assert(wound.phase==CLEAR && samePose(grip,identity));
+    put(actor,0x3f0+53*8,NULL);send(4);
+    puts("PASS: bone guide, lateral follow, axial push, pull-out, grip ownership and tracking jump");
+}
+static void testFatal(Hit *e) {
+    int before=cuts;
+    stab(e);frames(5);assert(cuts==before && cut.actor);
+    killed=true;frames(2);assert(cuts==before+1 && !cut.actor);
+    killed=false;send(4);
+    stab(e);frames(35);assert(!cut.actor);
+    killed=true;frames(1);assert(cuts==before+1);
+    killed=false;send(4);
+    stab(e);send(4);killed=true;frames(1);
+    assert(!cut.actor && cuts==before+1);
+    // A corpse cut from a swept edge may never send a PLANCK event.
+    Wound old={.probe=true,.ref=ref,.target=enemy,.cell=actor,.bone=bone,.mask=4};
+    queueDamage(&old);flush();assert(!strike.actor && cuts==before+2);
+    num(armor,0x1b8,4);num(armor,0x1bc,1);
+    queueDamage(&old);flush();assert(cuts==before+2);
+    num(armor,0x1bc,0);killed=false;send(4);
+    puts("PASS: delayed fatal contact, timeout, save, corpse probe and protected body part");
+}
 static void testTuning(void) {
     assert(lightGrip && post);
-    pre();assert(tuned && settings[0]<0.1 && settings[1]>0.1 && settings[3]>1000);
-    post();flush();assert(!tuned && settings[0]==0.675 && settings[1]==0.03 && settings[3]==500);
+    pre();assert(tuned && settings[0]<0.1 && settings[1]>0.1 && settings[3]>1000 && settings[7]>0.1 && settings[9]==3);
+    post();flush();assert(!tuned && settings[0]==0.675 && settings[1]==0.03 && settings[3]==500 && settings[7]==0.01 && settings[9]==0.5);
     heldRef[1]=enemy;pre();assert(!tuned);post();flush();heldRef[1]=NULL;
     pre();settings[3]=1800;post();flush();assert(settings[3]==1800);settings[3]=500;
     lightGrip=false;pre();assert(!tuned);post();flush();lightGrip=true;
@@ -410,7 +472,7 @@ int main(void) {
     event=&e;e.flags|=8;hit(&e);assert(wound.phase==CLEAR);e.flags&=~8;
     e.velocity=(Point){160,0,0};hit(&e);assert(wound.phase==CONTACT);
     frames(1);assert(wound.phase==SLICING && number(rigid,0x4c)==15 && samePose(grip,identity));
-    frames(12);assert(wound.phase==CLEAR && number(rigid,0x4c)==5);e.velocity=(Point){0,160,0};
+    frames(14);assert(wound.phase==CLEAR && number(rigid,0x4c)==5);e.velocity=(Point){0,160,0};
     e.left=true;hit(&e);assert(wound.phase==CLEAR);e.left=false;
     num(armor,0x1bc,1);hit(&e);assert(wound.phase==CLEAR);
     num(armor,0x1b8,8); // heavy gloves do not cover a torso hit
@@ -423,10 +485,14 @@ int main(void) {
     hit(&e);flush();assert(wound.phase==CONTACT && wound.slice && cuts==2);send(4);
     hit(&e);send(4);flush();assert(cuts==2 && !cut.actor);
     e.velocity=(Point){0,160,0};e.data=NULL;killed=false;
-    testTip(&e);dropCb(false,ref);heldRef[0]=NULL;frames(1);
+    testGuide(&e);testFatal(&e);
+    testTip(&e);float seated=world(bladeNode).pos.y;
+    dropCb(false,ref);heldRef[0]=NULL;pose(bladeNode,seated-9);frames(1);
     assert(lodged[0].phase==LODGED && rigid[0x160]==4 && number(rigid,0x4c)==15);
-    float beforeMove=world(bladeNode).pos.y;
-    pose(bone,35);frames(1);assert(poses==1 && fabsf(world(bladeNode).pos.y-beforeMove-5)<0.001f);
+    frames(1);
+    float beforeMove=world(bladeNode).pos.y;assert(fabsf(beforeMove-seated)<0.001f);
+    poses=0;
+    pose(bone,35);frames(2);assert(poses==1 && fabsf(world(bladeNode).pos.y-beforeMove-5)<0.001f);
     clockMs+=3600000;frames(2);assert(lodged[0].phase==LODGED && poses==1);
     pressed=true;frames(1);pressed=false;frames(1);verifyClean();
     assert(enabled);

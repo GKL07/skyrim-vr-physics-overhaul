@@ -73,7 +73,13 @@ static void cancelDamage(void) {
     strike.actor=strike.ref=strike.bone=NULL;
 }
 static void queueDamage(Wound *w) {
-    if (!w->probe || !weaponHits || !registered || strike.queued || strike.actor) return;
+    if (!w->probe) return;
+    if (dead(w->target)) {
+        Hit contact={.target=w->target,.bone=w->bone};
+        scheduleCut(&contact,w->ref,w->cell,w->mask);
+        return;
+    }
+    if (!weaponHits || !registered || strike.queued || strike.actor) return;
     if (hasHit(w->target)) { stats.suppressed++;return; }
     keepRef(w->target);keepRef(w->ref);keepNode(w->bone);
     strike.actor=w->target;strike.ref=w->ref;strike.bone=w->bone;
@@ -102,7 +108,7 @@ static void runDamage(Task *task) {
     if (deliverHit(p,actor,weapon,strike.hand^swap,strike.pos,strike.dir)) {
         stats.weaponHits++;
         note("Submitted native weapon hit for unreported contact.");
-        if (strike.actor && dead(actor)) {
+        if (strike.actor) {
             Hit impact={.target=actor,.bone=strike.bone};
             scheduleCut(&impact,strike.ref,strike.cell,strike.mask);
         }

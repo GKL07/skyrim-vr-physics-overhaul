@@ -1,4 +1,4 @@
-"""Create a direct-install MO2 archive for the Alpha 8 physical equip build."""
+"""Create a direct-install MO2 archive for the Alpha 9 physical equip build."""
 from configparser import ConfigParser
 from hashlib import sha256
 from pathlib import Path
@@ -13,21 +13,21 @@ for marker in ("pei-x86-64", "SKSEPlugin_Query", "SKSEPlugin_Load", "GetAsyncKey
 for key in (b"ForcePhysicsGrab", b"ThrowVelocityBoostFactor"):
     assert key not in data
 for marker in (b"PLANCK", b"grabConstraintMaxForceToMassRatio", b"slowMovementMassProportion",
-               b"Blade advanced - tip", b"Slice - moving edge", b"Tracking loose HIGGS blade.", b"DismemberingFramework", b"AttackStop", b"physical weapon in hand",
+               b"grabConstraintCollidingAngularTau", b"Blade seated - tip", b"Slice - moving edge", b"Tracking loose HIGGS blade.", b"DismemberingFramework", b"AttackStop", b"physical weapon in hand",
                b"Enchanted weapon - kept equipped", b"Active infusion guard"):
     assert marker in data, marker
-assert "SVRPhysics-alpha8.log".encode("utf-16-le") in data
+assert "SVRPhysics-alpha9.log".encode("utf-16-le") in data
 ini = Path("installer/Wheel.ini").read_text().replace("\n","\r\n").encode()
 config = ConfigParser()
 config.read_string(ini.decode())
 for name, default in dict(PhysicalEquips=1, Penetration=1, Blocking=1, Dismemberment=1,
                           ShowHUD=1, LodgeSeconds=0, Lodging=1, TipCheck=1,
-                          LightGrip=1, Diagnostics=1, LeftHandedMode=2,
+                          GuideBlade=1, LightGrip=1, Diagnostics=1, LeftHandedMode=2,
                           Slicing=1, TrackPickups=1, WeaponHits=1, GuardSpellHand=1, GuardActiveEffects=1).items():
     assert config.getint("SVRPhysics", name) == default
     assert name.encode("utf-16-le") in data, name
 files = {"SKSE/Plugins/SVRPhysics.dll":data, "SKSE/Plugins/SVRPhysics.ini":ini}
-archive = Path("build/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.8.zip")
+archive = Path("build/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.9.zip")
 with ZipFile(archive, "w", compression=ZIP_DEFLATED) as z:
     for name, content in files.items():
         z.writestr(name, content)

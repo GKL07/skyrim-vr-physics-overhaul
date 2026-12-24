@@ -1,6 +1,19 @@
 # Skyrim VR Physics Overhaul
 
-## Alpha 8 · Penetration and slicing test
+## Alpha 9 · Guided thrusts and lighter handling
+
+[Download the Alpha 9 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.9.zip?raw=true)
+· [Install and test](ALPHA9.md) · [Developer notes](HANDOFF.md)
+
+**Experimental. Use a disposable save and quit without saving.**
+Replace older SVRPhysics builds. This version guides the blade along
+the entry angle as the target moves, tunes the grip during contact
+and checks for delayed deaths after a strike. Watch for grip drift,
+jitter and double damage. Headset verification is pending.
+
+Build with `make wheel`. The following sections describe older builds.
+
+## Historical Alpha 8 · Penetration and slicing test
 
 [Download the Alpha 8 MO2 ZIP](releases/SkyrimVRPhysicsOverhaul-v0.1.0-alpha.8.zip?raw=true)
 · [Install and test](ALPHA8.md) · [Developer notes](HANDOFF.md)
@@ -11,8 +24,6 @@ hostile unarmored torso. Alpha 8 checks how far the blade advances
 relative to the struck bone, tracks re-grabbed swords and tests moving
 edge contact. The experimental damage fallback is enabled. Check for
 double hits. Headset verification is pending.
-
-Build with `make wheel`. The following sections describe older builds.
 
 ## Historical Alpha 7 · Blade contact, lighter grips and performance
 

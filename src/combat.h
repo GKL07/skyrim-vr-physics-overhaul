@@ -18,29 +18,31 @@ static bool guardSegment(Blade *b,Segment *out) {
     memcpy(&radius,(Byte*)b->node+0xf0,sizeof radius);
     Point axis=sub(center,pose.pos);
     float length=sqrtf(norm2(axis));
-    if (!(length>3 && length<limit && radius>3 && radius<limit*1.5f)) {
-        // Some models have an empty or hilt-centered scene bound. Use
-        // the longest signed extent of the base form's OBND if unambiguous.
-        int16_t bounds[6];
-        memcpy(bounds,(Byte*)ptr(b->ref,0x40)+0x20,sizeof bounds);
-        int k=0;
-        for (int i=1;i<3;i++)
-            if (bounds[i+3]-bounds[i]>bounds[k+3]-bounds[k]) k=i;
-        float extent=bounds[k+3]-bounds[k];
-        if (extent<10 || fabsf((float)(bounds[k+3]+bounds[k]))<extent*0.25f) return false;
-        for (int i=0;i<3;i++) if (i!=k && bounds[i+3]-bounds[i]>extent*0.6f) return false;
-        float sign=bounds[k+3]+bounds[k]>0 ? 1.f : -1.f;
-        Point direction={k==0 ? sign:0,k==1 ? sign:0,k==2 ? sign:0};
-        axis=rotate(pose.axes,direction);
-        float tip=(sign>0 ? bounds[k+3] : -bounds[k])*pose.scale;
-        if (!(tip>10 && tip<limit*1.5f)) return false;
-        out->base=add3(pose.pos,mul(axis,5));
-        out->tip=add3(pose.pos,mul(axis,fminf(limit,tip)));
-        return true;
-    }
-    axis=mul(axis,1/length);
+    bool sphere=length>3 && length<limit && radius>3 && radius<limit*1.5f;
+    float tip=length+radius;
+    if (sphere) axis=mul(axis,1/length);
+    // OBND can give a more accurate tip than the radius of a sphere
+    // enclosing the entire guard and blade. Replaced meshes can disagree
+    // with the record, so require a plausible axis and comparable reach.
+    int16_t bounds[6];
+    memcpy(bounds,(Byte*)ptr(b->ref,0x40)+0x20,sizeof bounds);
+    int k=0;
+    for (int i=1;i<3;i++)
+        if (bounds[i+3]-bounds[i]>bounds[k+3]-bounds[k]) k=i;
+    float extent=bounds[k+3]-bounds[k];
+    bool longAxis=extent>=10 && fabsf((float)(bounds[k+3]+bounds[k]))>=extent*0.25f;
+    for (int i=0;i<3;i++) if (i!=k && bounds[i+3]-bounds[i]>extent*0.6f) longAxis=false;
+    float sign=bounds[k+3]+bounds[k]>0 ? 1.f : -1.f;
+    Point direction={k==0 ? sign:0,k==1 ? sign:0,k==2 ? sign:0};
+    Point model=rotate(pose.axes,direction);
+    float reachFromModel=(sign>0 ? bounds[k+3] : -bounds[k])*pose.scale;
+    if (longAxis && reachFromModel>10 && reachFromModel<limit*1.5f &&
+        (!sphere || (dot(axis,model)>0.95f && fabsf(tip-reachFromModel)<tip*0.25f))) {
+        axis=model;
+        tip=reachFromModel;
+    } else if (!sphere) return false;
     out->base=add3(pose.pos,mul(axis,5));
-    out->tip=add3(pose.pos,mul(axis,fminf(limit,length+radius)));
+    out->tip=add3(pose.pos,mul(axis,fminf(limit,tip)));
     return true;
 }
 static float clampUnit(float x) { return fmaxf(0,fminf(1,x)); }
@@ -175,7 +177,7 @@ struct DfMethods {
 };
 static Framework *df;
 static bool dismember;
-static struct { bool queued; void *actor,*bone,*ref,*cell; U32 epoch,mask; } cut;
+static struct { bool queued; void *actor,*bone,*ref,*cell; U32 epoch,mask; uint64_t until; } cut;
 static void cancelCut(void) {
     freeNode(cut.bone);release(cut.actor);release(cut.ref);
     cut.actor=cut.bone=cut.ref=NULL;
@@ -193,16 +195,34 @@ static void checkCut(Task *t) {
     // The documented null-params overload targets this exact bone and
     // forces execution. Both the death and armor checks above are required.
     df->api->cut(df,cut.actor,&name,p,weapon,NULL);
-    note("Requested Dismembering Framework on the struck bone.");
+    stats.dfRequests++;
+    name=cut.bone ? ptr(cut.bone,0x10) : NULL;
+    bool confirmed=name && cut.actor && df->api->already(df,cut.actor,&name);
+    if (confirmed) stats.dfConfirmed++;
+    if (telemetry && name) {
+        char msg[144];
+        snprintf(msg,sizeof msg,"DF requested bone=%.80s marked=%u",name,(unsigned)confirmed);
+        note(msg);
+    }
 }
 static void finishCut(Task *t) { (void)t; cancelCut(); cut.queued=false; }
 static const struct TaskMethods cutMethods={checkCut,finishCut};
 static Task cutTask={&cutMethods};
-static void scheduleCut(Hit *e,void *ref,void *cell,U32 mask) {
-    if (!df || cut.queued || !ptr(e->bone,0x10) ||
-        (!(e->data && (number(e->data,0x80)&32)) && !dead(e->target))) return;
-    keepRef(e->target);keepRef(ref);keepNode(e->bone);
-    cut.queued=true;cut.actor=e->target;cut.ref=ref;cut.bone=e->bone;
-    cut.cell=cell;cut.epoch=epoch;cut.mask=mask;
+// A melee event may arrive before the engine finishes applying damage.
+// Recheck one candidate on subsequent updates. Never operate on a survivor.
+static void processCut(void) {
+    if (!cut.actor || cut.queued) return;
+    if (millis()>cut.until || cut.epoch!=epoch || ptr(cut.actor,0x60)!=cut.cell ||
+        !belongs(cut.bone,root(cut.actor))) { cancelCut();return; }
+    if (!dead(cut.actor)) return;
+    cut.queued=true;
     tasks->add(&cutTask);
+}
+static void scheduleCut(Hit *e,void *ref,void *cell,U32 mask) {
+    if (!df || cut.queued || !ptr(e->bone,0x10)) return;
+    cancelCut();
+    keepRef(e->target);keepRef(ref);keepNode(e->bone);
+    cut.actor=e->target;cut.ref=ref;cut.bone=e->bone;
+    cut.cell=cell;cut.epoch=epoch;cut.mask=mask;cut.until=millis()+450;
+    processCut();
 }

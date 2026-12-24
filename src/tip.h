@@ -60,17 +60,31 @@ static bool castBlade(void *p,Blade *b,bool hand,Point start,Point end,Point axi
     if (!tes || !(scale>0.001f && scale<0.1f)) return false;
     Point origin=start,path=sub(end,start);
     if (!(norm2(path)>0.01f && norm2(path)<120*120)) return false;
-    start=mul(start,scale);end=mul(end,scale);
-    Point ray=sub(end,start);
-    Pick pick={.from={start.x,start.y,start.z,0},.to={end.x,end.y,end.z,0},
-        .filter=6,.ray={ray.x,ray.y,ray.z,0},.fraction=1.f,
-        .extra=UINT32_MAX,.key=UINT32_MAX,.keys={UINT32_MAX}};
-    stats.probes++;
-    if (slice) stats.edgeTests++;
-    pickWorld(tes,&pick);
-    void *col=pick.collidable;
-    if (!col || pick.failed[0] || !(pick.fraction>=0 && pick.fraction<1)) return false;
-    stats.objects++;
+    // A cast sampling a moving blade may hit that exact blade first.
+    // Restart just inside its surface once, retaining the original end.
+    // Never bypass a shield, another weapon or any piece of scenery.
+    void *col=NULL;
+    float fraction=0;
+    Point to=mul(end,scale);
+    Byte *rigid=body(b->node);
+    for (int i=0;i<2;i++) {
+        Point from=mul(add3(origin,mul(path,fraction)),scale);
+        Point ray=sub(to,from);
+        Pick pick={.from={from.x,from.y,from.z,0},.to={to.x,to.y,to.z,0},
+            .filter=6,.ray={ray.x,ray.y,ray.z,0},.fraction=1.f,
+            .extra=UINT32_MAX,.key=UINT32_MAX,.keys={UINT32_MAX}};
+        stats.probes++;
+        if (slice) stats.edgeTests++;
+        pickWorld(tes,&pick);
+        col=pick.collidable;
+        if (!col || pick.failed[0] || !(pick.fraction>=0 && pick.fraction<1)) return false;
+        stats.objects++;
+        fraction+=(1.f-fraction)*pick.fraction;
+        if (!rigid || col!=rigid+0x20) break;
+        stats.selfHits++;
+        fraction+=0.08f/sqrtf(norm2(path));
+        if (i || fraction>=1) return false;
+    }
     U32 filter=number(col,0x2c),layerId=filter&127;
     if (layerId!=8 && layerId!=32 && layerId!=33) return true;
     Byte *target=hitRef(col);
@@ -85,10 +99,10 @@ static bool castBlade(void *p,Blade *b,bool hand,Point start,Point end,Point axi
         b->nextProbe=millis()+140;
         return true;
     }
-    Point pos=add3(origin,mul(path,pick.fraction));
+    Point pos=add3(origin,mul(path,fraction));
     // A predictive ray can reach the skin before the point has arrived.
     // Subtract that gap from measured penetration even if the grip moves.
-    float lead=fmaxf(0,lookAhead-(1.f-pick.fraction)*dot(path,axis));
+    float lead=fmaxf(0,lookAhead-(1.f-fraction)*dot(path,axis));
     acceptContact(b,hand,target,bone,axis,depth,true,slice,pos,velocity,mask,slice ? 0 : lead);
     return true;
 }
@@ -134,9 +148,13 @@ static void checkTip(void *p,bool hand) {
         Point point=add3(blade.base,mul(delta,along));
         Point movement=sub(point,old);
         float distance=sqrtf(norm2(movement));
-        if (!(distance>0.8f && distance<65 && distance*1000>dt*85.f &&
+        if (!(distance>0.8f && distance<65 && distance*1000>dt*72.f &&
               fabsf(dot(movement,axis))<0.70f*distance)) continue;
-        Point end=add3(point,mul(movement,2.f/distance));
-        if (castBlade(p,b,hand,old,end,axis,movement,0,true,0)) return;
+        // Give a fast edge a short lead so a contact can release the
+        // collision before the next Havok step stops the full weapon.
+        float lead=fminf(6.f,1.3f+0.45f*distance);
+        Point end=add3(point,mul(movement,lead/distance));
+        castBlade(p,b,hand,old,end,axis,movement,0,true,0);
+        if (wound.phase!=CLEAR || now<b->nextProbe) return;
     }
 }

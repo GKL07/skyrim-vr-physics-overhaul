@@ -21,6 +21,7 @@ static uint64_t microseconds(void) {
 typedef struct {
     uint64_t start,prev,update,work,maxWork,guard,maxGuard,interval,maxInterval;
     U32 frames,gaps,guards,actors,grips,drawn,events,live,matched;
+    U32 selfHits,guided,slips,dfRequests,dfConfirmed;
     U32 regrabs,edgeTests,slices,drives,stalled,weaponHits,suppressed;
     U32 blades,segments,probes,objects,bipeds,protected,entries,releases;
 } Metrics;
@@ -42,11 +43,12 @@ static void summary(void) {
         stats.events,stats.live,stats.matched,stats.blades,stats.segments,stats.probes,
         stats.objects,stats.bipeds,stats.protected,stats.entries,stats.releases);
     note(line);
-    if (stats.grips || stats.regrabs || stats.drives || stats.weaponHits) {
+    if (stats.grips || stats.regrabs || stats.drives || stats.weaponHits || stats.dfRequests || stats.slips) {
         snprintf(line,sizeof line,
-            "Blade pickups=%u edgeTests=%u slices=%u drives=%u noDepth=%u weaponHits=%u fallbackSkipped=%u",
+            "Blade pickups=%u edgeTests=%u slices=%u drives=%u noDepth=%u weaponHits=%u fallbackSkipped=%u selfHits=%u guidedUpdates=%u slips=%u dfRequests=%u dfConfirmed=%u",
             stats.regrabs,stats.edgeTests,stats.slices,stats.drives,stats.stalled,
-            stats.weaponHits,stats.suppressed);
+            stats.weaponHits,stats.suppressed,
+            stats.selfHits,stats.guided,stats.slips,stats.dfRequests,stats.dfConfirmed);
         note(line);
     }
     stats=(Metrics){0};
@@ -60,13 +62,19 @@ static void measured(uint64_t elapsed,uint64_t *sum,uint64_t *peak) {
 // with at least one real melee weapon and no unrelated object in either hand.
 typedef struct { const char *key; float target; double saved; bool changed; } Tune;
 static Tune tuning[]={
-    {"slowMovementMassProportion",0.08f,0,false},
-    {"grabConstraintAngularTau",0.12f,0,false},
-    {"grabConstraintLinearTau",0.10f,0,false},
-    {"grabConstraintMaxForceToMassRatio",1500.f,0,false},
-    {"grabConstraintLinearMaxForceWeapon",16000.f,0,false},
+    {"slowMovementMassProportion",0.015f,0,false},
+    {"grabConstraintAngularTau",0.30f,0,false},
+    {"grabConstraintLinearTau",0.26f,0,false},
+    {"grabConstraintMaxForceToMassRatio",2200.f,0,false},
+    {"grabConstraintLinearMaxForceWeapon",19000.f,0,false},
     {"GrabStartSpeed",600.f,0,false},
-    {"GrabStartAngularSpeed",1080.f,0,false}
+    {"GrabStartAngularSpeed",1080.f,0,false},
+    // HIGGS switches to separate targets on contact, including a glancing hit.
+    {"grabConstraintCollidingAngularTau",0.13f,0,false},
+    {"grabConstraintCollidingLinearTau",0.11f,0,false},
+    {"grabConstraintTauLerpSpeed",3.0f,0,false},
+    {"grabConstraintAngularProportionalRecoveryVelocity",4.f,0,false},
+    {"grabConstraintLinearProportionalRecoveryVelocity",3.5f,0,false}
 };
 static bool lightGrip,tuned,tuneFailed,tuneReported;
 static void restoreTuning(void) {

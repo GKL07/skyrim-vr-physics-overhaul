@@ -1,5 +1,44 @@
 # Developer handoff
 
+## Alpha 9
+
+Build with `make wheel` and follow [ALPHA9.md](ALPHA9.md).
+Alpha 8 logged 26 drives, 24 depth estimates, zero lodges, seven slices,
+14 fallback hit submissions and four DF requests. The user reported
+no visible penetration. The counters measure plugin state. They cannot
+establish visual overlap, damage, or why a blade was released.
+
+- `src/guide.h` reads VR 1.4.15 PlayerCharacter hand nodes at
+  0x3F0 + 8 times index 52 or 53 during PreVrikPreHiggs. These are the
+  first-person nodes used by HIGGS and PLANCK. Store the blade rotation,
+  hilt position and hand origin in bone coordinates. Project subsequent
+  hand travel onto the rotating entry axis, constrain sideways movement
+  and convert the desired pose back to hand space for SetGrabTransform.
+  Verify the current grip still belongs to this drive. Break on excessive
+  separation or twist. Invalid initial tracking falls back to one push.
+- `src/wheel.c` requires at least 4 units of forward depth with less
+  than 8 units of lateral error to mark entry. A recent seated pose can
+  survive up to 95 ms and under 14 units of drop drift during release.
+  Check `guided`, `ms`, `peakDepth`, `slips` and `lodged` against video.
+  A rigid target moving toward the blade can also produce relative depth.
+- `src/combat.h` uses OBND when it agrees with the scene bounds or
+  there is no usable sphere. `src/tip.h` retries a closest-hit cast once
+  if the held rigid body itself was first. Check `selfHits` to measure
+  that case. Two edge samples run independently. Follow-through on a
+  side stroke lasts 185 ms. The whole blade changes collision layer.
+- `src/feedback.h` raises normal and colliding HIGGS motor response
+  and recovery speed only in the paired callbacks. Watch for jitter,
+  particularly at the roughly 30 updates per second in the last log.
+- DF checks the latest eligible contact for delayed death for up to
+  450 ms. Confirm death, bone attachment and armor again on the task.
+  Already-dead probe contacts need no damage submission. The log shows
+  the exact bone and DF's immediate IsDismemberedNode result. A missing
+  marker can also mean delayed processing or a removed node. There is
+  one candidate slot and a different attacker may land the final blow.
+- Host tests cover axial control, lateral motion, withdrawal, conflicting
+  grip edits, tracking jumps, obstruction, glancing strikes, release drift,
+  delayed deaths and expiry. Native game behavior remains unverified.
+
 ## Alpha 8
 
 Use `make wheel` and [ALPHA8.md](ALPHA8.md). The Alpha 7 session
